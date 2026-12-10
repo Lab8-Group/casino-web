@@ -5,3 +5,4 @@ export async function getPlayer() {
   if (!res.ok) throw new Error("Failed to fetch player");
   return res.json();
 }
+//suon
