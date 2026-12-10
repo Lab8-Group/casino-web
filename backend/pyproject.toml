@@ -1,17 +1,17 @@
-[project]
+﻿[project]
 name = "casino-backend"
 version = "0.1.0"
-description = "Add your description here"
+description = "Casino web app Flask backend"
 readme = "README.md"
-authors = [
-    { name = "Amir Walker", email = "amirwalker@ucmerced.edu" }
-]
-requires-python = ">=3.14"
+requires-python = ">=3.11"
 dependencies = [
-    "flask-cors>=6.0.5",
-    "gunicorn>=27.0.1",
+    "flask",
+    "flask-cors",
+    "gunicorn",
 ]
 
-[project.scripts]
-backend = "backend:main"
+[tool.uv]
+package = false
 
+[tool.uv.workspace]
+members = []
