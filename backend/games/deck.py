@@ -1,4 +1,3 @@
-import random
 from collections import Counter
 from itertools import combinations
 import secrets
@@ -6,6 +5,10 @@ import secrets
 SUITS = ("S", "H", "D", "C")
 RANKS = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
 BLACKJACK = 21
+RANK_VALUES = {
+    "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8,
+    "9": 9, "10": 10, "J": 11, "Q": 12, "K": 13, "A": 14,
+}
 
 
 class Deck_OfCards:
@@ -54,7 +57,7 @@ def is_blackjack(cards):
     return len(cards) == 2 and score_black_hand(cards) == BLACKJACK
 
 def _score_five_card_hand(five_cards):
-    values = sorted((Rank_Values[c[:-1]] for c in five_cards), reverse=True)
+    values = sorted((RANK_VALUES[c[:-1]] for c in five_cards), reverse=True)
     suits = [c[-1] for c in five_cards]
     is_flush = len(set(suits)) == 1
 
@@ -100,22 +103,22 @@ def evaluate_poker_hand(seven_cards):
 
 #testers
 
-def Main():
-   deck1 = Deck_OfCards()
-   deck2 = Deck_OfCards()
+#def Main():
+#   deck1 = Deck_OfCards()
+#   deck2 = Deck_OfCards()
 
-   print(deck1.deck)
-   print(deck1.draw())
-   print(deck1.deck)
-   print(deck2.deck)
-   print(deck2.draw())
-   print(deck2.deck)
-   deck1.shuffle()
-   print(deck1.deck)
-   deck2.shuffle()
-   print(deck2.deck)
+#   print(deck1.deck)
+#   print(deck1.draw())
+#   print(deck1.deck)
+#   print(deck2.deck)
+ #  print(deck2.draw())
+ #  print(deck2.deck)
+ #  deck1.shuffle()
+  # print(deck1.deck)
+  # deck2.shuffle()
+  # print(deck2.deck)
 
 
-Main()
+#Main()
 
 

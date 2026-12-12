@@ -18,11 +18,14 @@ from flask_login import (
 from flask_cors import CORS
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from games.poker import PokerTable
 
-from games.blackjack import BlackjackTable
-from games.deck import BLACKJACK
+
+from games.blackjack import BlackjackTable, _to_card_str
+from games.deck import BLACKJACK, score_black_hand
 from models import GameRound, Transaction, User, db, utcnow
 
+poker_tables: dict[int, PokerTable] = {}
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist"
 
@@ -221,32 +224,17 @@ def record_transaction(user, amount_cents, kind, note=""):
     )
 
 
-def finish_round(game_round, user):
-    """Settle a hand, credit any payout, and close the round."""
-    result, payout, dealer_total = settle_hand(
-        game_round.player_cards, game_round.dealer_cards, game_round.bet_cents
-    )
-    game_round.status = "finished"
-    game_round.result = result
-    game_round.payout_cents = payout
-    game_round.dealer_total = dealer_total
-    game_round.dealer_hidden = False
-    game_round.finished_at = utcnow()
-    game_round.deck = []
-    if payout:
-        record_transaction(user, payout, "payout", result + " payout")
-    return game_round
-
-
 def serialize_round(game_round, user=None, reveal=False):
-    player_total = hand_value(game_round.player_cards)[0]
+    player_total = score_black_hand([_to_card_str(c) for c in game_round.player_cards])
     hidden = game_round.status == "active" and game_round.dealer_hidden and not reveal
     if hidden and game_round.dealer_cards:
         dealer_cards = game_round.dealer_cards[:1]
-        dealer_total = hand_value(dealer_cards)[0]
+        dealer_total = score_black_hand([_to_card_str(c) for c in dealer_cards])
     else:
         dealer_cards = game_round.dealer_cards
-        dealer_total = game_round.dealer_total or hand_value(game_round.dealer_cards)[0]
+        dealer_total = game_round.dealer_total or score_black_hand(
+            [_to_card_str(c) for c in game_round.dealer_cards]
+        )
 
     active = game_round.status == "active"
     can_double = (
@@ -254,7 +242,7 @@ def serialize_round(game_round, user=None, reveal=False):
         and len(game_round.player_cards) == 2
         and user is not None
         and user.balance_cents >= game_round.bet_cents
-    )
+)
 
     message = "Your move."
     if not active:
@@ -552,6 +540,166 @@ def blackjack_action():
             return json_error("Database error", 500)
 
         return jsonify(round=serialize_round(game_round, user), user=user.to_dict())
+
+
+# ---------------------------------------------------------------------------
+# Texas Hold'em
+# ---------------------------------------------------------------------------
+
+
+@api.get("/poker/state")
+@login_required
+def poker_state():
+    if current_user.role != "player":
+        return jsonify(table=None, user=current_user.to_dict())
+
+    table = poker_tables.get(current_user.id)
+    return jsonify(
+        table=table.to_dict(viewer_seat_id=0) if table else None,
+        user=current_user.to_dict(),
+    )
+
+
+@api.post("/poker/start")
+@login_required
+def poker_start():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    data = request.get_json(silent=True) or {}
+    buy_in = parse_bet(data.get("buy_in_cents"))
+    if buy_in is None:
+        low = current_app.config["MIN_BET_CENTS"] // 100
+        high = current_app.config["MAX_BET_CENTS"] // 100
+        return json_error(f"Buy-in must be between ${low} and ${high}.", 400)
+
+    try:
+        num_bots = int(data.get("num_bots", 3))
+    except (TypeError, ValueError):
+        return json_error("Invalid bot count.", 400)
+    if not 1 <= num_bots <= 5:
+        return json_error("Choose between 1 and 5 bots.", 400)
+
+    with bet_lock:
+        if current_user.id in poker_tables:
+            return json_error("You already have an active poker table.", 409)
+
+        user = db.session.get(User, current_user.id, with_for_update=True)
+        if user.balance_cents < buy_in:
+            return json_error("Not enough balance for that buy-in.", 400)
+
+        small_blind = max(10, buy_in // 100)
+        big_blind = small_blind * 2
+
+        table = PokerTable(small_blind=small_blind, big_blind=big_blind)
+        table.add_seat(name=user.display_name, chips=buy_in, is_bot=False)
+
+        bot_names = ["Alice", "Bob", "Charlie", "Diana", "Eve"]
+        for i in range(num_bots):
+            table.add_seat(name=f"Bot {bot_names[i]}", chips=buy_in, is_bot=True)
+
+        table.start_hand()
+        record_transaction(user, -buy_in, "bet", "Texas Hold'em buy-in")
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("Could not start poker table")
+            return json_error("Database error", 500)
+
+        poker_tables[user.id] = table
+        return jsonify(table=table.to_dict(viewer_seat_id=0), user=user.to_dict())
+
+
+@api.post("/poker/next-hand")
+@login_required
+def poker_next_hand():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    with bet_lock:
+        table = poker_tables.get(current_user.id)
+        if table is None:
+            return json_error("No active poker table found.", 404)
+        if table.status != "showdown":
+            return json_error("Finish the current hand first.", 409)
+
+        # Rebuy any busted bots so the table stays full
+        starting_stack = table.big_blind * 50
+        for seat in table.seats:
+            if seat["is_bot"] and seat["chips"] == 0:
+                seat["chips"] = starting_stack
+
+        if table.seats[0]["chips"] == 0:
+            return json_error("You are out of chips. Cash out and start a new table.", 400)
+
+        try:
+            table.start_hand()
+        except ValueError as err:
+            return json_error(str(err), 400)
+
+        return jsonify(table=table.to_dict(viewer_seat_id=0), user=current_user.to_dict())
+
+
+@api.post("/poker/action")
+@login_required
+def poker_action():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action", "")).lower()
+    if action not in ("fold", "check", "call", "raise"):
+        return json_error("Action must be fold, check, call, or raise.", 400)
+
+    try:
+        amount = int(data.get("amount_cents", 0))
+    except (TypeError, ValueError):
+        return json_error("Invalid raise amount.", 400)
+
+    with bet_lock:
+        table = poker_tables.get(current_user.id)
+        if table is None:
+            return json_error("No active poker table found.", 404)
+
+        try:
+            table.apply_action(seat_id=0, action=action, amount=amount)
+        except ValueError as err:
+            return json_error(str(err), 400)
+
+        return jsonify(table=table.to_dict(viewer_seat_id=0), user=current_user.to_dict())
+
+
+@api.post("/poker/cashout")
+@login_required
+def poker_cashout():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    with bet_lock:
+        table = poker_tables.get(current_user.id)
+        if table is None:
+            return json_error("No active poker table found.", 404)
+        if table.status not in ("idle", "showdown"):
+            return json_error("Finish or fold the current hand before cashing out.", 409)
+
+        user = db.session.get(User, current_user.id, with_for_update=True)
+        cashout_cents = table.seats[0]["chips"]
+
+        if cashout_cents > 0:
+            record_transaction(user, cashout_cents, "payout", "Texas Hold'em cashout")
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("Could not cash out poker table")
+            return json_error("Database error", 500)
+
+        del poker_tables[user.id]
+        return jsonify(cashout_cents=cashout_cents, user=user.to_dict())
+
 
 # ---------------------------------------------------------------------------
 # Admin API

@@ -1,13 +1,17 @@
-﻿[project]
+[project]
 name = "casino-backend"
 version = "0.1.0"
 description = "Casino web app Flask backend"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "argon2-cffi>=25.1.0",
     "flask",
     "flask-cors",
+    "flask-jwt-extended>=4.7.4",
+    "flask-login>=0.6.3",
     "gunicorn",
+    "python-dotenv>=1.2.4",
 ]
 
 [tool.uv]

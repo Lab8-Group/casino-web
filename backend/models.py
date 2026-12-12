@@ -6,8 +6,8 @@ from flask_login import UserMixin
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from werkzeug.security import check_password_hash, generate_password_hash
-
+#from werkzeug.security import check_password_hash, generate_password_hash
+from secure import Verifier, Hashing
 db = SQLAlchemy()
 
 
@@ -45,12 +45,11 @@ class User(db.Model, UserMixin):
     def is_active(self):
         return self.active
 
-    def set_password(self, password):
-        # Werkzeug adds a random salt and stores only the hash.
-        self.password_hash = generate_password_hash(password, method="scrypt")
-
-    def check_password(self, password):
-        return check_password_hash(self.password_hash, password)
+    def set_password(self, user_password: str):
+           self.password_hash = Hashing(user_password)
+    
+    def check_password(self, user_password: str) -> bool:
+        return Verifier(self.password_hash, user_password)
 
     def to_dict(self):
         return {
