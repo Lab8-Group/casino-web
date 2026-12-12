@@ -19,8 +19,8 @@ from flask_cors import CORS
 from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
-from games.blackjack import play_dealer, settle_hand
-from games.deck import BLACKJACK, draw_card, hand_value, is_blackjack, new_shoe
+from games.blackjack import BlackjackTable
+from games.deck import BLACKJACK
 from models import GameRound, Transaction, User, db, utcnow
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -476,28 +476,20 @@ def start_round():
         if active:
             return json_error("Finish your current hand first.", 409)
 
-        deck = new_shoe()
-        player_cards = [draw_card(deck), draw_card(deck)]
-        dealer_cards = [draw_card(deck), draw_card(deck)]
-        player_total, _ = hand_value(player_cards)
-        dealer_total, _ = hand_value(dealer_cards)
+        table = BlackjackTable()
+        table.deal_round(bet)
 
-        game_round = GameRound(
-            user_id=user.id,
-            bet_cents=bet,
-            status="active",
-            player_cards=player_cards,
-            dealer_cards=dealer_cards,
-            deck=deck,
-            player_total=player_total,
-            dealer_total=dealer_total,
-            dealer_hidden=True,
-        )
+        game_round = GameRound(user_id=user.id, bet_cents=bet)
+        table.sync_to_round(game_round)
         db.session.add(game_round)
         record_transaction(user, -bet, "bet", "Blackjack bet")
 
-        if is_blackjack(player_cards) or is_blackjack(dealer_cards):
-            finish_round(game_round, user)
+        if game_round.status == "finished":
+            game_round.finished_at = utcnow()
+            if game_round.payout_cents:
+                record_transaction(
+                    user, game_round.payout_cents, "payout", f"{game_round.result} payout"
+                )
 
         try:
             db.session.commit()
@@ -507,7 +499,6 @@ def start_round():
             return json_error("Database error", 500)
 
         return jsonify(round=serialize_round(game_round, user), user=user.to_dict())
-
 
 @api.post("/blackjack/action")
 @login_required
@@ -532,40 +523,26 @@ def blackjack_action():
         if game_round.status != "active":
             return json_error("That hand is already finished.", 409)
 
-        deck = list(game_round.deck)
-        player_cards = list(game_round.player_cards)
-        dealer_cards = list(game_round.dealer_cards)
+        if action == "double" and user.balance_cents < game_round.bet_cents:
+            return json_error("Not enough balance to double.")
 
-        if action == "hit":
-            player_cards.append(draw_card(deck))
-            game_round.player_cards = player_cards
-            game_round.player_total = hand_value(player_cards)[0]
-            if game_round.player_total >= BLACKJACK:
-                play_dealer(deck, dealer_cards)
-                game_round.dealer_cards = dealer_cards
-                finish_round(game_round, user)
-            game_round.deck = deck
+        table = BlackjackTable.from_round(game_round)
+        try:
+            table.player_action(action)
+        except ValueError as err:
+            return json_error(str(err), 400)
 
-        elif action == "stand":
-            play_dealer(deck, dealer_cards)
-            game_round.dealer_cards = dealer_cards
-            game_round.deck = deck
-            finish_round(game_round, user)
-
-        else:  # double
-            if len(player_cards) != 2:
-                return json_error("Double is only allowed on your first two cards.")
-            if user.balance_cents < game_round.bet_cents:
-                return json_error("Not enough balance to double.")
+        if action == "double":
             record_transaction(user, -game_round.bet_cents, "bet", "Double down")
-            game_round.bet_cents *= 2
-            player_cards.append(draw_card(deck))
-            game_round.player_cards = player_cards
-            game_round.player_total = hand_value(player_cards)[0]
-            play_dealer(deck, dealer_cards)
-            game_round.dealer_cards = dealer_cards
-            game_round.deck = deck
-            finish_round(game_round, user)
+
+        table.sync_to_round(game_round)
+
+        if game_round.status == "finished":
+            game_round.finished_at = utcnow()
+            if game_round.payout_cents:
+                record_transaction(
+                    user, game_round.payout_cents, "payout", f"{game_round.result} payout"
+                )
 
         try:
             db.session.commit()
@@ -575,7 +552,6 @@ def blackjack_action():
             return json_error("Database error", 500)
 
         return jsonify(round=serialize_round(game_round, user), user=user.to_dict())
-
 
 # ---------------------------------------------------------------------------
 # Admin API
