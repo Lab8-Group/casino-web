@@ -1,8 +1,12 @@
-from deck import Deck_OfCards, score_black_hand
+from deck import BLACKJACK, Deck_OfCards, is_blackjack, score_black_hand
 
+
+DEALER_STANDS_ON = 17
+SHOE_DECKS = 6
+RESHUFFLE_THRESHOLD = 52
 class BlackjackTable:
     def __init__(self):
-     self.deck = Deck_OfCards()
+     self.deck = Deck_OfCards(num_decks=SHOE_DECKS)
      self.dealer_hand = []
      self.player_hand = []
      self.bet = 0 
@@ -14,8 +18,8 @@ class BlackjackTable:
        if bet_amount <= 0:
         raise ValueError("Empty Balance")
         
-       if len(self.deck.deck) < 15:
-         self.deck = Deck_OfCards()
+       if len(self.deck.deck) < RESHUFFLE_THRESHOLD:
+         self.deck = Deck_OfCards(num_decks=SHOE_DECKS)
 
         #reset
        self.dealer_hand = []
@@ -33,11 +37,10 @@ class BlackjackTable:
        #score_black_hand(self.player_hand)
        #score_black_hand(self.dealer_hand)
 
-       if ((score_black_hand(self.player_hand) == 21) or (score_black_hand(self.dealer_hand) == 21)):
-         self.resolve_round()
+       if is_blackjack(self.player_hand) or is_blackjack(self.dealer_hand):
+            self.resolve_round()
        else:
-         self.status = "playing"
-         #player_action(self,action)
+            self.status = "playing"
 
     def player_action(self, action):
        if ((self.status != "playing") or action not in ("hit","stand", "double")):
@@ -46,58 +49,68 @@ class BlackjackTable:
       #Actions
        if action == "hit":
          self.player_hand.append(self.deck.draw())
-         score_black_hand(self.player_hand)
-
-         #Resolve checkker
-         if (score_black_hand(self.player_hand) > 21):
+         if score_black_hand(self.player_hand) > BLACKJACK:
            self.outcome = "bust"
            self.payout = 0
            self.status = "resolved"
+
 
        elif action == "stand":
          self.resolve_round()
 
 
        elif action == "double":
-         if len(self.player_hand) == 2:
-           self.bet = self.bet * 2
-           self.player_hand.append(self.deck.draw())
-           score_black_hand(self.player_hand)
-           if (score_black_hand(self.player_hand) > 21):
-             self.outcome = "bust"
-             self.payout = 0
-             self.status = "resolved"
-           else:
-             self.resolve_round()
-         else:
-          raise ValueError("Can't double after hitting")
-         
+            if len(self.player_hand) != 2:
+                raise ValueError("Cannot double after hitting")
+            self.bet *= 2
+            self.player_hand.append(self.deck.draw())
+            if score_black_hand(self.player_hand) > BLACKJACK:
+                self.outcome = "bust"
+                self.payout = 0
+                self.status = "resolved"
+            else:
+                self.resolve_round()
+      
 
 
     def resolve_round(self):
-      self.status = "resolved"
-      #score_black_hand(self.dealer_hand)
-      if len(self.player_hand) == 2 and (score_black_hand(self.player_hand) == 21 and score_black_hand(self.dealer_hand) != 21):
-        self.outcome = "win"
-        self.payout = int(self.bet * 2.5)
+        self.status = "resolved"
+        player_score = score_black_hand(self.player_hand)
 
-      else:
-        if score_black_hand(self.dealer_hand) != 21:
-         while score_black_hand(self.dealer_hand) < 17:
-            self.dealer_hand.append(self.deck.draw())
-            
+        if player_score > BLACKJACK:
+            self.outcome = "bust"
+            self.payout = 0
+            return
 
-      #Final Score
-        if ((score_black_hand(self.dealer_hand) > 21) or (score_black_hand(self.player_hand) > score_black_hand(self.dealer_hand))) :
-            self.outcome = "win"
-            self.payout = self.bet * 2
-
-        elif (score_black_hand(self.player_hand) == score_black_hand(self.dealer_hand)):
+        if is_blackjack(self.player_hand) and is_blackjack(self.dealer_hand):
             self.outcome = "push"
             self.payout = self.bet
-        elif (score_black_hand(self.player_hand) < score_black_hand(self.dealer_hand)):
-          self.outcome = "loss"
-          self.payout = 0
+            return
+
+        if is_blackjack(self.player_hand):
+            self.outcome = "blackjack"
+            self.payout = self.bet * 5 // 2
+            return
+
+        if is_blackjack(self.dealer_hand):
+            self.outcome = "loss"
+            self.payout = 0
+            return
+
+        while score_black_hand(self.dealer_hand) < DEALER_STANDS_ON:
+            self.dealer_hand.append(self.deck.draw())
+
+        dealer_score = score_black_hand(self.dealer_hand)
+
+        if dealer_score > BLACKJACK or player_score > dealer_score:
+            self.outcome = "win"
+            self.payout = self.bet * 2
+        elif player_score == dealer_score:
+            self.outcome = "push"
+            self.payout = self.bet
+        else:
+            self.outcome = "loss"
+            self.payout = 0
 
     def to_dict(self):
       if self.status == "playing":  

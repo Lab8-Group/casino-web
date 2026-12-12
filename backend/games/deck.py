@@ -1,54 +1,57 @@
 import random
 from collections import Counter
 from itertools import combinations
+import secrets
 
-suits = ("C", "H", "S", "D")
-ranks = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
-Rank_Values = {r: i for i, r in enumerate(ranks,start =2)}
+SUITS = ("S", "H", "D", "C")
+RANKS = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
+BLACKJACK = 21
+
+
 class Deck_OfCards:
-    
-    
-
-    def __init__(self):
-        self.deck =  [f"{cards}{suit}" for suit in suits for cards in ranks]
+    def __init__(self, num_decks=1):
+        self.num_decks = num_decks
+        self.deck = [
+            f"{rank}{suit}"
+            for _ in range(num_decks)
+            for suit in SUITS
+            for rank in RANKS
+        ]
         self.shuffle()
 
-
-    # cards = ["AD", "2D","3D", "4D", "5D", "6D", "7D", "8D","9D","10D", "JD", "QD", "KD","AS", "2S","3S", "4S", "5S", "6S", "7S", "8S","9S","10S", "JS", "QS", "KS", "AC", "2C","3C", "4C", "5C", "6C", "7C", "8C","9C","10C", "JC", "QC", "KC", "AH", "2H","3H", "4H", "5H", "6H", "7H", "8H","9H","10H", "JH", "QH", "KH" ]
-
     def shuffle(self):
-      for i in range(len(self.deck) -1, 0 , -1):
-        j = random.randint(0,i)
-        self.deck[i], self.deck[j] = self.deck[j], self.deck[i]
+        secrets.SystemRandom().shuffle(self.deck)
 
     def draw(self, count=1):
-       if count > len(self.deck):
-         raise ValueError("No cards left")     
-       
-       drawn = [self.deck.pop() for _ in range(count)]
+        if len(self.deck) < count:
+            raise ValueError("Not enough cards left in the deck")
+        if count == 1:
+            return self.deck.pop()
+        return [self.deck.pop() for _ in range(count)]
 
-       return drawn[0] if count == 1 else drawn
 
-
-    
-        
 def score_black_hand(cards):
-   score = 0
-   aces = 0
-   for card in cards:
-    rank = card[:-1]
-    if (rank == "A"):
-     score += 11
-     aces += 1
-    elif rank in ("K","Q","J"):
-     score +=  10 
-    else:
-     score += int(rank)
-   while score > 21 and aces > 0:
-     score -= 10
-     aces -= 1
+    score = 0
+    aces = 0
+    for card in cards:
+        rank = card[:-1]
+        if rank == "A":
+            score += 11
+            aces += 1
+        elif rank in ("K", "Q", "J"):
+            score += 10
+        else:
+            score += int(rank)
 
-   return score   
+    while score > BLACKJACK and aces > 0:
+        score -= 10
+        aces -= 1
+
+    return score
+
+
+def is_blackjack(cards):
+    return len(cards) == 2 and score_black_hand(cards) == BLACKJACK
 
 def _score_five_card_hand(five_cards):
     values = sorted((Rank_Values[c[:-1]] for c in five_cards), reverse=True)
@@ -97,16 +100,22 @@ def evaluate_poker_hand(seven_cards):
 
 #testers
 
-def main():
+def Main():
    deck1 = Deck_OfCards()
    deck2 = Deck_OfCards()
 
-   print(deck1)
+   print(deck1.deck)
    print(deck1.draw())
-   print(deck2)
+   print(deck1.deck)
+   print(deck2.deck)
    print(deck2.draw())
-   print(Deck_OfCards.shuffle(deck1))
-   print(Deck_OfCards.shuffle(deck2))
-    
+   print(deck2.deck)
+   deck1.shuffle()
+   print(deck1.deck)
+   deck2.shuffle()
+   print(deck2.deck)
+
+
+Main()
 
 
