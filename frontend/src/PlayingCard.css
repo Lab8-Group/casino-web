@@ -1,0 +1,100 @@
+.casino-card {
+  position: relative;
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.25);
+  user-select: none;
+  font-family: "Georgia", serif;
+  font-weight: 700;
+  box-sizing: border-box;
+  transition: transform 0.15s ease;
+}
+
+.casino-card:hover {
+  transform: translateY(-3px);
+}
+
+/* Sizes */
+.casino-card--sm {
+  width: 48px;
+  height: 68px;
+  padding: 4px;
+  font-size: 0.75rem;
+}
+
+.casino-card--md {
+  width: 68px;
+  height: 96px;
+  padding: 6px;
+  font-size: 0.95rem;
+}
+
+.casino-card--lg {
+  width: 84px;
+  height: 118px;
+  padding: 8px;
+  font-size: 1.15rem;
+}
+
+/* Suit colors */
+.casino-card--red {
+  color: #dc2626;
+}
+
+.casino-card--black {
+  color: #111827;
+}
+
+/* Corner indices */
+.casino-card__corner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+  width: fit-content;
+}
+
+.casino-card__corner--bottom {
+  align-self: flex-end;
+  transform: rotate(180deg);
+}
+
+.casino-card__suit-sm {
+  font-size: 0.85em;
+}
+
+/* Center pip */
+.casino-card__center {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 1.75em;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* Face-down card back */
+.casino-card--back {
+  background: #1e3a8a;
+  border: 2px solid #f8fafc;
+  padding: 4px;
+}
+
+.casino-card__back-pattern {
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+  background-image: repeating-linear-gradient(
+    45deg,
+    #1d4ed8 0,
+    #1d4ed8 4px,
+    #1e40af 4px,
+    #1e40af 8px
+  );
+  border: 1px solid rgba(255, 255, 255, 0.35);
+}
