@@ -1,14 +1,933 @@
+# app.py - Royal Flush Casino API and React host
+
 import os
-from flask import Flask, jsonify
+import re
+import threading
+from functools import wraps
+from pathlib import Path
+
+import click
+from flask import Blueprint, Flask, current_app, jsonify, request, send_from_directory
+from flask_login import (
+    LoginManager,
+    current_user,
+    login_required,
+    login_user,
+    logout_user,
+)
 from flask_cors import CORS
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from games.poker import PokerTable
 
-app = Flask(__name__)
-CORS(app, origins=os.environ.get("FRONTEND_URL", "*"))
 
-@app.get("/api/health")
+from games.blackjack import BlackjackTable, _to_card_str
+from games.deck import BLACKJACK, score_black_hand
+from models import GameRound, Transaction, User, db, utcnow
+
+poker_tables: dict[int, PokerTable] = {}
+BASE_DIR = Path(__file__).resolve().parent
+FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist"
+
+login_manager = LoginManager()
+api = Blueprint("api", __name__, url_prefix="/api")
+
+# SQLite ignores SELECT ... FOR UPDATE, so this lock protects the check-and-
+# deduct step during local development. PostgreSQL row locks do the same job
+# across gunicorn workers in production.
+bet_lock = threading.Lock()
+
+USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,20}$")
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def database_url():
+    """Use Render's PostgreSQL URL in production and SQLite locally."""
+    url = os.environ.get("DATABASE_URL", "sqlite:///casino.db")
+    if url.startswith("postgres://"):
+        url = url.replace("postgres://", "postgresql+psycopg://", 1)
+    elif url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return url
+
+
+def create_app(test_config=None):
+    app = Flask(__name__, static_folder=None)
+    app.config.update(
+        SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-secret-change-me"),
+        SQLALCHEMY_DATABASE_URI=database_url(),
+        SQLALCHEMY_TRACK_MODIFICATIONS=False,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get("RENDER", "").lower() == "true",
+        STARTING_BALANCE_CENTS=100_000,
+        MIN_BET_CENTS=100,
+        MAX_BET_CENTS=50_000,
+        ADMIN_USERNAME=os.environ.get("ADMIN_USERNAME", "admin"),
+        ADMIN_PASSWORD=os.environ.get("ADMIN_PASSWORD", "Admin123!"),
+        SEED_DEMO_PLAYER=os.environ.get("SEED_DEMO_PLAYER", "true").lower() == "true",
+    )
+    if test_config:
+        app.config.update(test_config)
+
+    db.init_app(app)
+    login_manager.init_app(app)
+    app.register_blueprint(api)
+    register_frontend(app)
+    register_error_handlers(app)
+    register_commands(app)
+
+    with app.app_context():
+        db.create_all()
+        seed_accounts(app)
+
+    return app
+
+
+def register_frontend(app):
+    """Serve the built React app from the same service as the API."""
+
+    @app.get("/")
+    def serve_index():
+        if (FRONTEND_DIST / "index.html").is_file():
+            return send_from_directory(FRONTEND_DIST, "index.html")
+        return jsonify(
+            message="Casino API is running. Build the frontend to serve it here.",
+            health="/api/health",
+        )
+
+    @app.get("/<path:path>")
+    def serve_static(path):
+        if path.startswith("api/"):
+            return jsonify(error="Not found"), 404
+        candidate = (FRONTEND_DIST / path).resolve()
+        if FRONTEND_DIST.resolve() in candidate.parents and candidate.is_file():
+            return send_from_directory(FRONTEND_DIST, path)
+        if (FRONTEND_DIST / "index.html").is_file():
+            return send_from_directory(FRONTEND_DIST, "index.html")
+        return jsonify(error="Frontend build not found. Run 'npm run build' in frontend/."), 404
+
+
+def register_commands(app):
+    @app.cli.command("seed")
+    def seed_command():
+        """Create the admin and demo player if they do not exist."""
+        seed_accounts(app)
+        click.echo("Accounts are ready.")
+
+    @app.cli.command("reset-db")
+    def reset_db_command():
+        """Drop every table and recreate the demo database."""
+        db.drop_all()
+        db.create_all()
+        seed_accounts(app)
+        click.echo("Database reset. Admin and demo player recreated.")
+
+
+def seed_accounts(app):
+    """Create an admin (and optionally a demo player) on a fresh database."""
+    created = []
+    admin_username = app.config["ADMIN_USERNAME"].strip().lower()
+    if not User.query.filter_by(username=admin_username).first():
+        admin = User(
+            username=admin_username,
+            display_name="Casino Administrator",
+            role="admin",
+            balance_cents=0,
+        )
+        admin.set_password(app.config["ADMIN_PASSWORD"])
+        db.session.add(admin)
+        created.append(admin_username)
+
+    if app.config["SEED_DEMO_PLAYER"] and not User.query.filter_by(username="player").first():
+        player = User(
+            username="player",
+            display_name="Demo Player",
+            role="player",
+            email="player@example.com",
+            balance_cents=app.config["STARTING_BALANCE_CENTS"],
+        )
+        player.set_password("Player123!")
+        db.session.add(player)
+        db.session.flush()
+        db.session.add(
+            Transaction(
+                user_id=player.id,
+                amount_cents=app.config["STARTING_BALANCE_CENTS"],
+                kind="signup_bonus",
+                balance_after_cents=player.balance_cents,
+                note="Demo account welcome bonus",
+            )
+        )
+        created.append("player")
+
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+    if created:
+        app.logger.warning(
+            "Seeded accounts: %s. Change ADMIN_PASSWORD before deploying.",
+            ", ".join(created),
+        )
+
+
+@login_manager.user_loader
+def load_user(user_id):
+    try:
+        user = db.session.get(User, int(user_id))
+    except (TypeError, ValueError):
+        return None
+    return user if user and user.is_active else None
+
+
+@login_manager.unauthorized_handler
+def unauthorized():
+    return jsonify(error="Please sign in to continue."), 401
+
+
+def json_error(message, status=400):
+    return jsonify(error=message), status
+
+
+def admin_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped(*args, **kwargs):
+        if current_user.role != "admin":
+            return json_error("Admin access required.", 403)
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def parse_bet(value):
+    try:
+        bet = int(value)
+    except (TypeError, ValueError):
+        return None
+    if bet < current_app.config["MIN_BET_CENTS"] or bet > current_app.config["MAX_BET_CENTS"]:
+        return None
+    return bet
+
+
+def record_transaction(user, amount_cents, kind, note=""):
+    user.balance_cents += amount_cents
+    db.session.add(
+        Transaction(
+            user_id=user.id,
+            amount_cents=amount_cents,
+            kind=kind,
+            balance_after_cents=user.balance_cents,
+            note=note,
+        )
+    )
+
+
+def serialize_round(game_round, user=None, reveal=False):
+    player_total = score_black_hand([_to_card_str(c) for c in game_round.player_cards])
+    hidden = game_round.status == "active" and game_round.dealer_hidden and not reveal
+    if hidden and game_round.dealer_cards:
+        dealer_cards = game_round.dealer_cards[:1]
+        dealer_total = score_black_hand([_to_card_str(c) for c in dealer_cards])
+    else:
+        dealer_cards = game_round.dealer_cards
+        dealer_total = game_round.dealer_total or score_black_hand(
+            [_to_card_str(c) for c in game_round.dealer_cards]
+        )
+
+    active = game_round.status == "active"
+    can_double = (
+        active
+        and len(game_round.player_cards) == 2
+        and user is not None
+        and user.balance_cents >= game_round.bet_cents
+)
+
+    message = "Your move."
+    if not active:
+        messages = {
+            "blackjack": "Blackjack!",
+            "win": "You win!",
+            "push": "Push. Your bet is returned.",
+            "lose": "Dealer wins.",
+        }
+        message = messages.get(game_round.result, "Hand finished.")
+        if game_round.result == "lose" and player_total > BLACKJACK:
+            message = "Bust. Dealer wins."
+    elif player_total == BLACKJACK:
+        message = "21! Stand to let the dealer play."
+
+    return {
+        "id": game_round.id,
+        "bet_cents": game_round.bet_cents,
+        "payout_cents": game_round.payout_cents,
+        "status": game_round.status,
+        "result": game_round.result,
+        "player_cards": game_round.player_cards,
+        "dealer_cards": dealer_cards,
+        "dealer_hidden": hidden,
+        "player_total": player_total,
+        "dealer_total": dealer_total,
+        "can_hit": active and player_total < BLACKJACK,
+        "can_stand": active,
+        "can_double": can_double,
+        "message": message,
+        "created_at": game_round.created_at.isoformat() if game_round.created_at else None,
+        "finished_at": game_round.finished_at.isoformat() if game_round.finished_at else None,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Health and authentication
+# ---------------------------------------------------------------------------
+
+
+@api.get("/health")
 def health():
-    return jsonify({"status": "ok"})
+    return jsonify(status="ok", service="royal-flush-casino")
 
-@app.get("/")
-def index():
-    return jsonify({"message": "Casino API is running", "health": "/api/health"})
+
+@api.post("/auth/signup")
+def signup():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username", "")).strip().lower()
+    email = str(data.get("email", "")).strip().lower() or None
+    display_name = str(data.get("display_name", "")).strip() or username
+    password = str(data.get("password", ""))
+
+    if not USERNAME_RE.match(username):
+        return json_error("Username must be 3-20 letters, numbers, or underscores.")
+    if email and not EMAIL_RE.match(email):
+        return json_error("Enter a valid email address.")
+    if not 8 <= len(password) <= 128:
+        return json_error("Password must be at least 8 characters.")
+    if len(display_name) > 80:
+        return json_error("Display name is too long.")
+    if User.query.filter_by(username=username).first():
+        return json_error("That username is already taken.", 409)
+    if email and User.query.filter_by(email=email).first():
+        return json_error("That email is already registered.", 409)
+
+    user = User(
+        username=username,
+        email=email,
+        display_name=display_name,
+        role="player",
+        balance_cents=current_app.config["STARTING_BALANCE_CENTS"],
+    )
+    user.set_password(password)
+    db.session.add(user)
+    try:
+        db.session.flush()
+        db.session.add(
+            Transaction(
+                user_id=user.id,
+                amount_cents=user.balance_cents,
+                kind="signup_bonus",
+                balance_after_cents=user.balance_cents,
+                note="Welcome bonus",
+            )
+        )
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return json_error("That username or email is already registered.", 409)
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("Signup failed")
+        return json_error("Could not create the account.", 500)
+
+    login_user(user)
+    return jsonify(user=user.to_dict()), 201
+
+
+@api.post("/auth/login")
+def login():
+    data = request.get_json(silent=True) or {}
+    username = str(data.get("username", "")).strip().lower()
+    password = str(data.get("password", ""))
+    user = User.query.filter_by(username=username).first()
+    if user is None or not user.check_password(password):
+        return json_error("Invalid username or password.", 401)
+    if not user.is_active:
+        return json_error("This account has been disabled.", 403)
+    login_user(user)
+    return jsonify(user=user.to_dict())
+
+
+@api.post("/auth/logout")
+@login_required
+def logout():
+    logout_user()
+    return jsonify(ok=True)
+
+
+@api.get("/auth/me")
+@login_required
+def me():
+    return jsonify(user=current_user.to_dict())
+
+
+# ---------------------------------------------------------------------------
+# Player data
+# ---------------------------------------------------------------------------
+
+
+@api.get("/player/summary")
+@login_required
+def player_summary():
+    rounds = GameRound.query.filter_by(
+        user_id=current_user.id, status="finished"
+    ).all()
+    wins = sum(1 for row in rounds if row.result in ("win", "blackjack"))
+    losses = sum(1 for row in rounds if row.result == "lose")
+    pushes = sum(1 for row in rounds if row.result == "push")
+    blackjacks = sum(1 for row in rounds if row.result == "blackjack")
+    wagered = sum(row.bet_cents for row in rounds)
+    paid = sum(row.payout_cents for row in rounds)
+    return jsonify(
+        summary={
+            "rounds_played": len(rounds),
+            "wins": wins,
+            "losses": losses,
+            "pushes": pushes,
+            "blackjacks": blackjacks,
+            "total_wagered_cents": wagered,
+            "net_cents": paid - wagered,
+            "biggest_win_cents": max(
+                (row.payout_cents - row.bet_cents for row in rounds), default=0
+            ),
+        }
+    )
+
+
+@api.get("/player/rounds")
+@login_required
+def player_rounds():
+    rows = GameRound.query.filter_by(user_id=current_user.id).order_by(
+        GameRound.id.desc()
+    ).limit(50).all()
+    return jsonify(
+        rounds=[
+            serialize_round(row, current_user, reveal=row.status == "finished")
+            for row in rows
+        ]
+    )
+
+
+@api.get("/player/transactions")
+@login_required
+def player_transactions():
+    rows = Transaction.query.filter_by(user_id=current_user.id).order_by(
+        Transaction.id.desc()
+    ).limit(50).all()
+    return jsonify(transactions=[row.to_dict() for row in rows])
+
+
+# ---------------------------------------------------------------------------
+# Blackjack
+# ---------------------------------------------------------------------------
+
+
+@api.get("/blackjack/active")
+@login_required
+def active_round():
+    if current_user.role != "player":
+        return jsonify(round=None, user=current_user.to_dict())
+    game_round = GameRound.query.filter_by(
+        user_id=current_user.id, status="active"
+    ).order_by(GameRound.id.desc()).first()
+    return jsonify(
+        round=serialize_round(game_round, current_user) if game_round else None,
+        user=current_user.to_dict(),
+    )
+
+
+@api.post("/blackjack/start")
+@login_required
+def start_round():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    bet = parse_bet((request.get_json(silent=True) or {}).get("bet_cents"))
+    if bet is None:
+        low = current_app.config["MIN_BET_CENTS"] // 100
+        high = current_app.config["MAX_BET_CENTS"] // 100
+        return json_error(f"Bet must be between ${low} and ${high}.", 400)
+
+    with bet_lock:
+        user = db.session.get(User, current_user.id, with_for_update=True)
+        if user.balance_cents < bet:
+            return json_error("Not enough balance for that bet.", 400)
+        active = GameRound.query.filter_by(user_id=user.id, status="active").first()
+        if active:
+            return json_error("Finish your current hand first.", 409)
+
+        table = BlackjackTable()
+        table.deal_round(bet)
+
+        game_round = GameRound(user_id=user.id, bet_cents=bet)
+        table.sync_to_round(game_round)
+        db.session.add(game_round)
+        record_transaction(user, -bet, "bet", "Blackjack bet")
+
+        if game_round.status == "finished":
+            game_round.finished_at = utcnow()
+            if game_round.payout_cents:
+                record_transaction(
+                    user, game_round.payout_cents, "payout", f"{game_round.result} payout"
+                )
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("Could not start a blackjack round")
+            return json_error("Database error", 500)
+
+        return jsonify(round=serialize_round(game_round, user), user=user.to_dict())
+
+@api.post("/blackjack/action")
+@login_required
+def blackjack_action():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action", "")).lower()
+    if action not in ("hit", "stand", "double"):
+        return json_error("Action must be hit, stand, or double.")
+    try:
+        round_id = int(data.get("round_id"))
+    except (TypeError, ValueError):
+        return json_error("A valid round id is required.")
+
+    with bet_lock:
+        user = db.session.get(User, current_user.id, with_for_update=True)
+        game_round = db.session.get(GameRound, round_id, with_for_update=True)
+        if game_round is None or game_round.user_id != user.id:
+            return json_error("Round not found.", 404)
+        if game_round.status != "active":
+            return json_error("That hand is already finished.", 409)
+
+        if action == "double" and user.balance_cents < game_round.bet_cents:
+            return json_error("Not enough balance to double.")
+
+        table = BlackjackTable.from_round(game_round)
+        try:
+            table.player_action(action)
+        except ValueError as err:
+            return json_error(str(err), 400)
+
+        if action == "double":
+            record_transaction(user, -game_round.bet_cents, "bet", "Double down")
+
+        table.sync_to_round(game_round)
+
+        if game_round.status == "finished":
+            game_round.finished_at = utcnow()
+            if game_round.payout_cents:
+                record_transaction(
+                    user, game_round.payout_cents, "payout", f"{game_round.result} payout"
+                )
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("Could not update a blackjack round")
+            return json_error("Database error", 500)
+
+        return jsonify(round=serialize_round(game_round, user), user=user.to_dict())
+
+
+# ---------------------------------------------------------------------------
+# Texas Hold'em
+# ---------------------------------------------------------------------------
+
+
+@api.get("/poker/state")
+@login_required
+def poker_state():
+    if current_user.role != "player":
+        return jsonify(table=None, user=current_user.to_dict())
+
+    table = poker_tables.get(current_user.id)
+    return jsonify(
+        table=table.to_dict(viewer_seat_id=0) if table else None,
+        user=current_user.to_dict(),
+    )
+
+
+@api.post("/poker/start")
+@login_required
+def poker_start():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    data = request.get_json(silent=True) or {}
+    buy_in = parse_bet(data.get("buy_in_cents"))
+    if buy_in is None:
+        low = current_app.config["MIN_BET_CENTS"] // 100
+        high = current_app.config["MAX_BET_CENTS"] // 100
+        return json_error(f"Buy-in must be between ${low} and ${high}.", 400)
+
+    try:
+        num_bots = int(data.get("num_bots", 3))
+    except (TypeError, ValueError):
+        return json_error("Invalid bot count.", 400)
+    if not 1 <= num_bots <= 5:
+        return json_error("Choose between 1 and 5 bots.", 400)
+
+    with bet_lock:
+        if current_user.id in poker_tables:
+            return json_error("You already have an active poker table.", 409)
+
+        user = db.session.get(User, current_user.id, with_for_update=True)
+        if user.balance_cents < buy_in:
+            return json_error("Not enough balance for that buy-in.", 400)
+
+        small_blind = max(10, buy_in // 100)
+        big_blind = small_blind * 2
+
+        table = PokerTable(small_blind=small_blind, big_blind=big_blind)
+        table.add_seat(name=user.display_name, chips=buy_in, is_bot=False)
+
+        bot_names = ["Alice", "Bob", "Charlie", "Diana", "Eve"]
+        for i in range(num_bots):
+            table.add_seat(name=f"Bot {bot_names[i]}", chips=buy_in, is_bot=True)
+
+        table.start_hand()
+        record_transaction(user, -buy_in, "bet", "Texas Hold'em buy-in")
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("Could not start poker table")
+            return json_error("Database error", 500)
+
+        poker_tables[user.id] = table
+        return jsonify(table=table.to_dict(viewer_seat_id=0), user=user.to_dict())
+
+
+@api.post("/poker/next-hand")
+@login_required
+def poker_next_hand():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    with bet_lock:
+        table = poker_tables.get(current_user.id)
+        if table is None:
+            return json_error("No active poker table found.", 404)
+        if table.status != "showdown":
+            return json_error("Finish the current hand first.", 409)
+
+        # Rebuy any busted bots so the table stays full
+        starting_stack = table.big_blind * 50
+        for seat in table.seats:
+            if seat["is_bot"] and seat["chips"] == 0:
+                seat["chips"] = starting_stack
+
+        if table.seats[0]["chips"] == 0:
+            return json_error("You are out of chips. Cash out and start a new table.", 400)
+
+        try:
+            table.start_hand()
+        except ValueError as err:
+            return json_error(str(err), 400)
+
+        return jsonify(table=table.to_dict(viewer_seat_id=0), user=current_user.to_dict())
+
+
+@api.post("/poker/action")
+@login_required
+def poker_action():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action", "")).lower()
+    if action not in ("fold", "check", "call", "raise"):
+        return json_error("Action must be fold, check, call, or raise.", 400)
+
+    try:
+        amount = int(data.get("amount_cents", 0))
+    except (TypeError, ValueError):
+        return json_error("Invalid raise amount.", 400)
+
+    with bet_lock:
+        table = poker_tables.get(current_user.id)
+        if table is None:
+            return json_error("No active poker table found.", 404)
+
+        try:
+            table.apply_action(seat_id=0, action=action, amount=amount)
+        except ValueError as err:
+            return json_error(str(err), 400)
+
+        return jsonify(table=table.to_dict(viewer_seat_id=0), user=current_user.to_dict())
+
+
+@api.post("/poker/cashout")
+@login_required
+def poker_cashout():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    with bet_lock:
+        table = poker_tables.get(current_user.id)
+        if table is None:
+            return json_error("No active poker table found.", 404)
+        if table.status not in ("idle", "showdown"):
+            return json_error("Finish or fold the current hand before cashing out.", 409)
+
+        user = db.session.get(User, current_user.id, with_for_update=True)
+        cashout_cents = table.seats[0]["chips"]
+
+        if cashout_cents > 0:
+            record_transaction(user, cashout_cents, "payout", "Texas Hold'em cashout")
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("Could not cash out poker table")
+            return json_error("Database error", 500)
+
+        del poker_tables[user.id]
+        return jsonify(cashout_cents=cashout_cents, user=user.to_dict())
+
+
+# ---------------------------------------------------------------------------
+# Admin API
+# ---------------------------------------------------------------------------
+
+
+@api.get("/admin/stats")
+@admin_required
+def admin_stats():
+    players = db.session.scalar(
+        db.select(func.count(User.id)).where(User.role == "player")
+    ) or 0
+    active_players = db.session.scalar(
+        db.select(func.count(User.id)).where(User.role == "player", User.active.is_(True))
+    ) or 0
+    finished_rounds = db.session.scalar(
+        db.select(func.count(GameRound.id)).where(GameRound.status == "finished")
+    ) or 0
+    active_rounds = db.session.scalar(
+        db.select(func.count(GameRound.id)).where(GameRound.status == "active")
+    ) or 0
+    wagered = db.session.scalar(
+        db.select(func.coalesce(func.sum(GameRound.bet_cents), 0)).where(
+            GameRound.status == "finished"
+        )
+    ) or 0
+    paid = db.session.scalar(
+        db.select(func.coalesce(func.sum(GameRound.payout_cents), 0)).where(
+            GameRound.status == "finished"
+        )
+    ) or 0
+    return jsonify(
+        stats={
+            "players": players,
+            "active_players": active_players,
+            "rounds_played": finished_rounds,
+            "active_rounds": active_rounds,
+            "total_wagered_cents": wagered,
+            "total_paid_cents": paid,
+            "house_profit_cents": wagered - paid,
+        }
+    )
+
+
+@api.get("/admin/users")
+@admin_required
+def admin_users():
+    search = request.args.get("search", "").strip()
+    query = db.select(User).where(User.role == "player")
+    if search:
+        like = "%" + search + "%"
+        query = query.where(
+            db.or_(
+                User.username.ilike(like),
+                User.display_name.ilike(like),
+                User.email.ilike(like),
+            )
+        )
+    users = db.session.execute(query.order_by(User.username).limit(100)).scalars().all()
+    return jsonify(
+        users=[
+            {
+                **user.to_dict(),
+                "rounds_played": sum(1 for row in user.rounds if row.status == "finished"),
+            }
+            for user in users
+        ]
+    )
+
+
+@api.patch("/admin/users/<int:user_id>")
+@admin_required
+def admin_update_user(user_id):
+    user = db.session.get(User, user_id)
+    if user is None:
+        return json_error("User not found.", 404)
+    data = request.get_json(silent=True) or {}
+
+    if user.id == current_user.id and ("role" in data or "active" in data):
+        return json_error("You cannot change your own role or status.")
+
+    if "display_name" in data:
+        display_name = str(data.get("display_name", "")).strip()
+        if not display_name or len(display_name) > 80:
+            return json_error("Display name must be 1-80 characters.")
+        user.display_name = display_name
+
+    if "role" in data:
+        role = str(data.get("role", "")).strip()
+        if role not in ("player", "admin"):
+            return json_error("Role must be player or admin.")
+        if user.role == "admin" and role == "player":
+            admin_count = db.session.scalar(
+                db.select(func.count(User.id)).where(User.role == "admin")
+            ) or 0
+            if admin_count <= 1:
+                return json_error("The casino must keep at least one admin.")
+        user.role = role
+
+    if "active" in data:
+        user.active = bool(data.get("active"))
+
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("Could not update user")
+        return json_error("Database error", 500)
+    return jsonify(user=user.to_dict())
+
+
+@api.post("/admin/users/<int:user_id>/balance")
+@admin_required
+def admin_adjust_balance(user_id):
+    user = db.session.get(User, user_id)
+    if user is None:
+        return json_error("User not found.", 404)
+    data = request.get_json(silent=True) or {}
+    try:
+        amount = int(data.get("amount_cents"))
+    except (TypeError, ValueError):
+        return json_error("Enter a whole number of cents.")
+    if amount == 0:
+        return json_error("Amount cannot be zero.")
+    if abs(amount) > 10_000_000:
+        return json_error("Adjustment is too large.")
+    if user.balance_cents + amount < 0:
+        return json_error("The balance cannot go negative.")
+
+    note = str(data.get("note", "")).strip()[:200]
+    if not note:
+        note = "Admin credit" if amount > 0 else "Admin debit"
+    kind = "admin_credit" if amount > 0 else "admin_debit"
+    record_transaction(user, amount, kind, note)
+
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("Could not adjust balance")
+        return json_error("Database error", 500)
+    return jsonify(user=user.to_dict())
+
+
+@api.delete("/admin/users/<int:user_id>")
+@admin_required
+def admin_delete_user(user_id):
+    user = db.session.get(User, user_id)
+    if user is None:
+        return json_error("User not found.", 404)
+    if user.id == current_user.id:
+        return json_error("You cannot delete your own account.")
+    db.session.delete(user)
+    try:
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("Could not delete user")
+        return json_error("Database error", 500)
+    return jsonify(ok=True)
+
+
+@api.get("/admin/rounds")
+@admin_required
+def admin_rounds():
+    try:
+        limit = min(int(request.args.get("limit", 50)), 200)
+    except ValueError:
+        limit = 50
+    rows = GameRound.query.order_by(GameRound.id.desc()).limit(limit).all()
+    return jsonify(
+        rounds=[
+            {
+                **serialize_round(row, row.user, reveal=row.status == "finished"),
+                "username": row.user.username,
+                "display_name": row.user.display_name,
+            }
+            for row in rows
+        ]
+    )
+
+
+@api.get("/admin/transactions")
+@admin_required
+def admin_transactions():
+    try:
+        limit = min(int(request.args.get("limit", 100)), 200)
+    except ValueError:
+        limit = 100
+    rows = Transaction.query.order_by(Transaction.id.desc()).limit(limit).all()
+    return jsonify(
+        transactions=[
+            {
+                **row.to_dict(),
+                "username": row.user.username,
+                "display_name": row.user.display_name,
+            }
+            for row in rows
+        ]
+    )
+
+
+def register_error_handlers(app):
+    """API mistakes return JSON; unknown pages fall through to the React app."""
+
+    @app.errorhandler(404)
+    def not_found(error):
+        if request.path.startswith("/api/"):
+            return jsonify(error="Not found"), 404
+        if (FRONTEND_DIST / "index.html").is_file():
+            return send_from_directory(FRONTEND_DIST, "index.html")
+        return jsonify(error="Not found"), 404
+
+    @app.errorhandler(405)
+    def method_not_allowed(error):
+        return jsonify(error="Method not allowed"), 405
+
+    @app.errorhandler(500)
+    def server_error(error):
+        db.session.rollback()
+        return jsonify(error="Something went wrong on the server."), 500
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    app.run(
+        debug=os.environ.get("FLASK_DEBUG", "1") == "1",
+        port=int(os.environ.get("PORT", "5000")),
+    )
