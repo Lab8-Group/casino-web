@@ -18,11 +18,13 @@ HAND_RANK_LABELS = {
 }
 
 
-def describe_viewer_hand(hand, community):
+def describe_viewer_hand(hand, community, num_opponents=1):
     if not hand or len(hand) < 2:
         return None
 
-    # Preflop: only 2 hole cards exist (evaluate_poker_hand needs 5+ cards)
+    win_chance = _estimate_win_chance(hand, community, num_opponents)
+
+    
     if len(community) < 3:
         v1, v2 = RANK_VALUES[hand[0][:-1]], RANK_VALUES[hand[1][:-1]]
         high, low = max(v1, v2), min(v1, v2)
@@ -39,16 +41,55 @@ def describe_viewer_hand(hand, community):
             tier = "Ace-High"
         else:
             tier = "Speculative Hand"
-        return {"rank": None, "label": tier}
+        return {"rank": None, "label": tier, "win_chance": win_chance}
 
-    # Postflop (5 to 7 total cards): use your exact showdown evaluator
+    
     score = evaluate_poker_hand(hand + community)
     rank_idx = score[0]
     label = HAND_RANK_LABELS[rank_idx]
     if rank_idx == 8 and score[1] == 14:
         label = "Royal Flush"
-    return {"rank": rank_idx, "label": label}
+    return {"rank": rank_idx, "label": label, "win_chance": win_chance}
 
+
+def _estimate_win_chance(hand, community, num_opponents, trials=400):
+    if num_opponents <= 0:
+        return 100
+    known = set(hand + community)
+    deck = [
+        f"{r}{s}"
+        for r in RANK_VALUES
+        for s in ("S", "H", "D", "C")
+        if f"{r}{s}" not in known
+    ]
+    seed_key = f"{sorted(hand)}|{sorted(community)}|{num_opponents}"
+    rng = random.Random(seed_key)
+    needed_board = 5 - len(community)
+    needed_total = needed_board + (2 * num_opponents)
+    wins = 0.0
+
+    for _ in range(trials):
+        drawn = rng.sample(deck, needed_total)
+        board = community + drawn[:needed_board]
+        hero_score = evaluate_poker_hand(hand + board)
+
+        beat_all = True
+        ties = 1
+        idx = needed_board
+        for _ in range(num_opponents):
+            opp_hand = drawn[idx : idx + 2]
+            idx += 2
+            opp_score = evaluate_poker_hand(opp_hand + board)
+            if opp_score > hero_score:
+                beat_all = False
+                break
+            elif opp_score == hero_score:
+                ties += 1
+
+        if beat_all:
+            wins += 1.0 / ties
+
+    return round((wins / trials) * 100)
 class PokerTable:
     def __init__(
         self,
@@ -371,8 +412,11 @@ class PokerTable:
         viewer = self.seats[viewer_seat_id] if 0 <= viewer_seat_id < len(self.seats) else None
         is_viewer_turn = self.status not in ("idle", "showdown") and self.active_seat == viewer_seat_id
         to_call = max(0, self.bet - viewer["current_bet"]) if viewer else 0
-        viewer_hand = describe_viewer_hand(viewer["hand"], self.community) if viewer else None
-
+        active_opponents = sum(
+        1 for s in self.seats if s["seat_id"] != viewer_seat_id and not s["folded"] and s["hand"]
+        )
+        viewer_hand = describe_viewer_hand(viewer["hand"], self.community, active_opponents) if viewer else None
+        
         return {
             "room_code": self.room_code,
             "human_mode": self.human_mode,

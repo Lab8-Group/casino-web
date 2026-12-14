@@ -1307,9 +1307,12 @@ function PokerGame({ user, setUser }) {
                     <strong>{seat.name}{seat.is_viewer ? " (You)" : ""}</strong>
                     <span>{seat.is_bot ? "BOT" : "PLAYER"}</span>
                   </div>
-                  <p className="seat-hand-rank">
+                  {seat.is_viewer && table.viewer_hand && (
+                    <p className="seat-hand-rank">
                       <strong>{table.viewer_hand.label}</strong>
-                 </p>
+                      {table.viewer_hand.win_chance != null && ` · ${table.viewer_hand.win_chance}% win`}
+                    </p>
+                  )}
                   <p className="seat-stack">Stack {formatMoney(seat.chips)}</p>
                   {seat.hand.length > 0 && (
                     <CardRow cards={seat.hand} theme={theme} size="sm" />
@@ -1343,7 +1346,14 @@ function PokerGame({ user, setUser }) {
             </div>
             <div className="poker-info">
               <div><span>Street</span><strong>{table.status}</strong></div>
-              <div><span>Your hand</span><strong>{table.viewer_hand?.label || "—"}</strong></div>
+              <div>
+                <span>Your hand</span>
+                <strong>
+                  {table.viewer_hand
+                    ? `${table.viewer_hand.label} (${table.viewer_hand.win_chance}%)`
+                    : "—"}
+                </strong>
+              </div>
               <div><span>Pot</span><strong>{formatMoney(table.pot)}</strong></div>
               <div><span>To call</span><strong>{formatMoney(table.to_call)}</strong></div>
               <div><span>Big blind</span><strong>{formatMoney(table.big_blind)}</strong></div>
