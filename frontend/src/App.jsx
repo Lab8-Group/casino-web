@@ -45,7 +45,17 @@ function CardRow({ cards, theme, size = "lg" }) {
   );
 }
 
-function Header({ page, setPage, user, onLogout, onReload, busy, reloading }) {
+function Header({
+  page,
+  setPage,
+  user,
+  onLogout,
+  onReload,
+  reloadAmount,
+  setReloadAmount,
+  busy,
+  reloading,
+}) {
   return (
     <header className="topbar">
       <button className="brand" type="button" onClick={() => setPage("lobby")}>
@@ -93,21 +103,37 @@ function Header({ page, setPage, user, onLogout, onReload, busy, reloading }) {
           <small>{user.display_name || user.username}</small>
           <strong>{formatMoney(user.balance_cents)}</strong>
         </span>
-        <button
-          className="reload-button"
-          type="button"
-          onClick={onReload}
-          disabled={busy || reloading || user.balance_cents > 20_000}
-          title={user.balance_cents > 20_000
-            ? "Cash reload is available when your balance is $200 or less."
-            : "Add $1,000 in demo play money"}
-        >
-          {reloading
-            ? "Reloading…"
-            : user.balance_cents > 20_000
-              ? "Reload at $200"
-              : "Cash reload +$1,000"}
-        </button>
+        <div className="reload-controls">
+          <label className="visually-hidden" htmlFor="cash-reload-amount">
+            Cash reload amount
+          </label>
+          <select
+            id="cash-reload-amount"
+            className="reload-select"
+            value={reloadAmount}
+            onChange={(event) => setReloadAmount(Number(event.target.value))}
+            disabled={busy || reloading}
+          >
+            {[20_000, 50_000, 100_000, 200_000].map((amount) => (
+              <option key={amount} value={amount}>{formatMoney(amount)}</option>
+            ))}
+          </select>
+          <button
+            className="reload-button"
+            type="button"
+            onClick={onReload}
+            disabled={busy || reloading || user.balance_cents > 20_000}
+            title={user.balance_cents > 20_000
+              ? "Cash reload is available when your balance is $200 or less."
+              : `Add ${formatMoney(reloadAmount)} in demo play money`}
+          >
+            {reloading
+              ? "Reloading…"
+              : user.balance_cents > 20_000
+                ? "Reload at $200"
+                : "Cash reload"}
+          </button>
+        </div>
         <button
           className="logout-button"
           type="button"
@@ -957,6 +983,7 @@ function App() {
   const [authError, setAuthError] = useState("");
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [reloadBusy, setReloadBusy] = useState(false);
+  const [reloadAmount, setReloadAmount] = useState(100_000);
 
   useEffect(() => {
     let active = true;
@@ -1000,7 +1027,7 @@ function App() {
     setReloadBusy(true);
     setAuthError("");
     try {
-      const response = await reloadPlayMoney();
+      const response = await reloadPlayMoney(reloadAmount);
       setUser(response.user);
     } catch (error) {
       setAuthError(error.message);
@@ -1034,6 +1061,8 @@ function App() {
         user={user}
         onLogout={signOut}
         onReload={reloadBalance}
+        reloadAmount={reloadAmount}
+        setReloadAmount={setReloadAmount}
         busy={logoutBusy}
         reloading={reloadBusy}
       />

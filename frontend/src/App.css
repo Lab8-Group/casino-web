@@ -105,6 +105,39 @@
   font-size: 10px;
 }
 
+.reload-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reload-select {
+  min-height: 34px;
+  padding: 0 7px;
+  border: 1px solid rgba(98, 211, 147, 0.3);
+  border-radius: 7px;
+  background: #0b241c;
+  color: #b6d8c3;
+  font-size: 10px;
+}
+
+.reload-select:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .reload-button {
   min-height: 34px;
   padding: 0 11px;
@@ -1212,6 +1245,13 @@ footer {
   .reload-button {
     min-height: 30px;
     padding: 0 7px;
+    font-size: 8px;
+  }
+
+  .reload-select {
+    min-height: 30px;
+    max-width: 76px;
+    padding: 0 3px;
     font-size: 8px;
   }
 

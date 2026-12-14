@@ -45,8 +45,8 @@ export function logoutAccount() {
   return post("/auth/logout", {});
 }
 
-export function reloadPlayMoney() {
-  return post("/player/cash-reload", {});
+export function reloadPlayMoney(amountCents) {
+  return post("/player/cash-reload", { amount_cents: amountCents });
 }
 
 export function getBlackjackRound() {

@@ -62,7 +62,7 @@ def create_app(test_config=None):
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("RENDER", "").lower() == "true",
         STARTING_BALANCE_CENTS=100_000,
-        CASH_RELOAD_CENTS=100_000,
+        CASH_RELOAD_OPTIONS_CENTS=(20_000, 50_000, 100_000, 200_000),
         CASH_RELOAD_LIMIT_CENTS=20_000,
         MIN_BET_CENTS=100,
         MAX_BET_CENTS=50_000,
@@ -526,8 +526,15 @@ def cash_reload():
                 "Cash reload is available only when your balance is $200 or less.",
                 409,
             )
-        amount = current_app.config["CASH_RELOAD_CENTS"]
-        record_transaction(user, amount, "cash_reload", "Play-money cash reload")
+
+        amount = (request.get_json(silent=True) or {}).get("amount_cents")
+        allowed_amounts = current_app.config["CASH_RELOAD_OPTIONS_CENTS"]
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount not in allowed_amounts:
+            return json_error("Choose a reload amount of $200, $500, $1,000, or $2,000.")
+
+        record_transaction(
+            user, amount, "cash_reload", f"${amount / 100:,.2f} play-money cash reload"
+        )
 
         try:
             db.session.commit()
