@@ -112,10 +112,6 @@ function Header({
 
       <div className="profile">
         <span className="status-dot" />
-        <span>
-          <small>{user.display_name || user.username}</small>
-          <strong>{formatMoney(user.balance_cents)}</strong>
-        </span>
         <div className="reload-controls">
           <label className="visually-hidden" htmlFor="cash-reload-amount">
             Cash reload amount
@@ -147,21 +143,25 @@ function Header({
                 : "Cash reload"}
           </button>
         </div>
-        <button
-          className="logout-button account-button"
-          type="button"
-          onClick={onAccount}
-        >
-          Account
-        </button>
-        <button
-          className="logout-button"
-          type="button"
-          onClick={onLogout}
-          disabled={busy}
-        >
-          Sign out
-        </button>
+        <div className="profile-actions">
+          <button
+                className="profile-account"
+                type="button"
+                onClick={onAccount}
+                aria-label={`Open account settings for ${user.display_name || user.username}`}
+          >
+                <small>{user.display_name || user.username}</small>
+                <strong>{formatMoney(user.balance_cents)}</strong>
+          </button>
+          <button
+                className="logout-button"
+                type="button"
+                onClick={onLogout}
+                disabled={busy}
+          >
+                Sign out
+          </button>
+        </div>
       </div>
     </header>
   );
@@ -1446,7 +1446,7 @@ function App() {
   const [authError, setAuthError] = useState("");
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [reloadBusy, setReloadBusy] = useState(false);
-  const [reloadAmount, setReloadAmount] = useState(100_000);
+  const [reloadAmount, setReloadAmount] = useState(20_000);
   const [accountOpen, setAccountOpen] = useState(false);
 
   useEffect(() => {

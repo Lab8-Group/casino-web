@@ -91,19 +91,52 @@
   justify-self: end;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   text-align: right;
 }
 
-.logout-button {
-  margin-left: 8px;
-  padding: 8px 11px;
+.profile-actions {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
   border: 1px solid rgba(210, 173, 109, 0.22);
   border-radius: 7px;
+  background: rgba(210, 173, 109, 0.04);
+}
+
+.profile-account {
+  display: grid;
+  min-height: 36px;
+  padding: 4px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: right;
+  cursor: pointer;
+}
+
+.profile-account:hover strong,
+.profile-account:focus-visible strong {
+  color: #f3d9a5;
+}
+
+.profile-account:focus-visible {
+  outline: 2px solid #c6a970;
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+.logout-button {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-left: 1px solid rgba(210, 173, 109, 0.2);
+  border-radius: 0;
   background: transparent;
   color: #a4b5ad;
   cursor: pointer;
   font-size: 10px;
+  white-space: nowrap;
 }
 
 .account-overlay {
@@ -215,14 +248,17 @@
 .reload-controls {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid rgba(98, 211, 147, 0.4);
+  border-radius: 7px;
+  background: rgba(36, 112, 75, 0.16);
 }
 
 .reload-select {
   min-height: 34px;
-  padding: 0 7px;
-  border: 1px solid rgba(98, 211, 147, 0.3);
-  border-radius: 7px;
+  padding: 0 8px;
+  border: 0;
   background: #0b241c;
   color: #b6d8c3;
   font-size: 10px;
@@ -247,10 +283,11 @@
 
 .reload-button {
   min-height: 34px;
-  padding: 0 11px;
-  border: 1px solid rgba(98, 211, 147, 0.4);
-  border-radius: 7px;
-  background: rgba(36, 112, 75, 0.16);
+  padding: 0 10px;
+  border: 0;
+  border-left: 1px solid rgba(98, 211, 147, 0.35);
+  border-radius: 0;
+  background: transparent;
   color: #95e0b3;
   cursor: pointer;
   font-size: 10px;
@@ -259,7 +296,6 @@
 }
 
 .reload-button:hover:not(:disabled) {
-  border-color: #69d69b;
   background: rgba(36, 112, 75, 0.3);
 }
 
@@ -1710,21 +1746,26 @@ footer {
 
   .reload-button {
     min-height: 30px;
-    padding: 0 7px;
+    padding: 0 6px;
     font-size: 8px;
   }
 
   .reload-select {
     min-height: 30px;
-    max-width: 76px;
-    padding: 0 3px;
+    max-width: 72px;
+    padding: 0 4px;
     font-size: 8px;
   }
 
   .logout-button {
-    margin-left: 0;
-    padding: 7px;
+    min-height: 30px;
+    padding: 0 7px;
     font-size: 9px;
+  }
+
+  .profile-account {
+    min-height: 30px;
+    padding: 3px 7px;
   }
 
   .lobby,
