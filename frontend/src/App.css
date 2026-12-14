@@ -259,7 +259,6 @@
   display: flex;
   align-items: center;
   gap: 0;
-  overflow: hidden;
   border: 1px solid rgba(98, 211, 147, 0.4);
   border-radius: 7px;
   background: rgba(36, 112, 75, 0.16);
