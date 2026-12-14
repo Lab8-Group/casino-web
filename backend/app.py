@@ -16,7 +16,7 @@ from flask_login import (
     logout_user,
 )
 from flask_cors import CORS
-from sqlalchemy import func
+from sqlalchemy import create_engine, func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from games.poker import PokerTable
 
@@ -42,21 +42,42 @@ USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,20}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-def database_url():
-    """Use Render's PostgreSQL URL in production and SQLite locally."""
-    url = os.environ.get("DATABASE_URL", "sqlite:///casino.db")
+def normalize_database_url(url):
+    """SQLAlchemy's psycopg3 dialect. Leave sqlite and already-qualified URLs alone."""
     if url.startswith("postgres://"):
-        url = url.replace("postgres://", "postgresql+psycopg://", 1)
-    elif url.startswith("postgresql://"):
-        url = url.replace("postgresql://", "postgresql+psycopg://", 1)
+        return url.replace("postgres://", "postgresql+psycopg://", 1)
+    if url.startswith("postgresql://"):
+        return url.replace("postgresql://", "postgresql+psycopg://", 1)
     return url
+
+
+def database_url():
+    """Pooled Neon URL for request traffic. SQLite remains the local fallback."""
+    return normalize_database_url(os.environ.get("DATABASE_URL", "sqlite:///casino.db"))
+
+
+def engine_options(url):
+    """Long-running Flask keeps SQLAlchemy's pool. Neon PgBouncer needs extra care.
+
+    Web traffic uses the pooled DATABASE_URL. Psycopg prepared statements are
+    disabled on the pooler (transaction mode). pool_pre_ping reconnects after
+    the compute scales to zero. SQLite tests skip these Postgres-only options.
+    """
+    if not url.startswith("postgresql"):
+        return {}
+    options = {"pool_pre_ping": True, "pool_recycle": 300}
+    if "-pooler" in url:
+        options["connect_args"] = {"prepare_threshold": None}
+    return options
 
 
 def create_app(test_config=None):
     app = Flask(__name__, static_folder=None)
+    db_url = database_url()
     app.config.update(
         SECRET_KEY=os.environ.get("SECRET_KEY", "dev-only-secret-change-me"),
-        SQLALCHEMY_DATABASE_URI=database_url(),
+        SQLALCHEMY_DATABASE_URI=db_url,
+        SQLALCHEMY_ENGINE_OPTIONS=engine_options(db_url),
         SQLALCHEMY_TRACK_MODIFICATIONS=False,
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
@@ -72,6 +93,9 @@ def create_app(test_config=None):
     )
     if test_config:
         app.config.update(test_config)
+    final_url = app.config["SQLALCHEMY_DATABASE_URI"]
+    if not test_config or "SQLALCHEMY_ENGINE_OPTIONS" not in test_config:
+        app.config["SQLALCHEMY_ENGINE_OPTIONS"] = engine_options(final_url)
 
     db.init_app(app)
     login_manager.init_app(app)
@@ -81,7 +105,15 @@ def create_app(test_config=None):
     register_commands(app)
 
     with app.app_context():
-        db.create_all()
+        # DDL goes through the direct connection. PgBouncer transaction pooling
+        # drops session state, so schema setup must not use DATABASE_URL.
+        direct = os.environ.get("DATABASE_URL_UNPOOLED", "")
+        if direct.startswith(("postgres://", "postgresql://")) and final_url.startswith("postgresql"):
+            schema_engine = create_engine(normalize_database_url(direct), pool_pre_ping=True)
+            db.metadata.create_all(bind=schema_engine)
+            schema_engine.dispose()
+        else:
+            db.create_all()
         seed_accounts(app)
 
     return app
