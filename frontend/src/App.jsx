@@ -62,6 +62,26 @@ function Header({
   reloading,
   onAccount,
 }) {
+  const [reloadMenuOpen, setReloadMenuOpen] = useState(false);
+  const reloadMenuRef = useRef(null);
+
+  useEffect(() => {
+    function closeMenu(event) {
+      if (!reloadMenuRef.current?.contains(event.target)) {
+        setReloadMenuOpen(false);
+      }
+    }
+
+    document.addEventListener("mousedown", closeMenu);
+    return () => document.removeEventListener("mousedown", closeMenu);
+  }, []);
+
+  function chooseReloadAmount(amount) {
+    setReloadAmount(amount);
+    setReloadMenuOpen(false);
+    onReload(amount);
+  }
+
   return (
     <header className="topbar">
       <button className="brand" type="button" onClick={() => setPage("lobby")}>
@@ -111,26 +131,11 @@ function Header({
       </nav>
 
       <div className="profile">
-        <span className="status-dot" />
-        <div className="reload-controls">
-          <label className="visually-hidden" htmlFor="cash-reload-amount">
-            Cash reload amount
-          </label>
-          <select
-            id="cash-reload-amount"
-            className="reload-select"
-            value={reloadAmount}
-            onChange={(event) => setReloadAmount(Number(event.target.value))}
-            disabled={busy || reloading}
-          >
-            {[20_000, 50_000, 100_000, 200_000].map((amount) => (
-              <option key={amount} value={amount}>{formatMoney(amount)}</option>
-            ))}
-          </select>
+        <div className="reload-controls" ref={reloadMenuRef}>
           <button
             className="reload-button"
             type="button"
-            onClick={onReload}
+            onClick={() => setReloadMenuOpen((open) => !open)}
             disabled={busy || reloading || user.balance_cents > 20_000}
             title={user.balance_cents > 20_000
               ? "Cash reload is available when your balance is $200 or less."
@@ -138,10 +143,23 @@ function Header({
           >
             {reloading
               ? "Reloading…"
-              : user.balance_cents > 20_000
-                ? "Reload at $200"
-                : "Cash reload"}
+              : "Cash reload"}
           </button>
+          {reloadMenuOpen && (
+            <div className="reload-menu" role="menu" aria-label="Cash reload amount">
+              {[20_000, 50_000, 100_000, 200_000].map((amount) => (
+                <button
+                  key={amount}
+                  type="button"
+                  role="menuitem"
+                  className={reloadAmount === amount ? "selected" : ""}
+                  onClick={() => chooseReloadAmount(amount)}
+                >
+                  {formatMoney(amount)}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="profile-actions">
           <button
@@ -150,6 +168,7 @@ function Header({
                 onClick={onAccount}
                 aria-label={`Open account settings for ${user.display_name || user.username}`}
           >
+                <span className="status-dot" />
                 <small>{user.display_name || user.username}</small>
                 <strong>{formatMoney(user.balance_cents)}</strong>
           </button>
@@ -1495,11 +1514,11 @@ function App() {
     }
   }
 
-  async function reloadBalance() {
+  async function reloadBalance(amountCents) {
     setReloadBusy(true);
     setAuthError("");
     try {
-      const response = await reloadPlayMoney(reloadAmount);
+      const response = await reloadPlayMoney(amountCents);
       setUser(response.user);
     } catch (error) {
       setAuthError(error.message);
