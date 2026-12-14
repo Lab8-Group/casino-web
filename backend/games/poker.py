@@ -62,7 +62,8 @@ def _estimate_win_chance(hand, community, num_opponents, trials=400):
         for s in ("S", "H", "D", "C")
         if f"{r}{s}" not in known
     ]
-    rng = random.Random((tuple(sorted(hand)), tuple(sorted(community)), num_opponents))
+    seed_key = f"{sorted(hand)}|{sorted(community)}|{num_opponents}"
+    rng = random.Random(seed_key)
     needed_board = 5 - len(community)
     needed_total = needed_board + (2 * num_opponents)
     wins = 0.0
