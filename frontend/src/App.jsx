@@ -381,7 +381,7 @@ function RulesPage({ onPlay }) {
               <h3>Objective</h3>
               <p>Beat the dealer by getting closer to 21 without going over. Number cards count at face value, J/Q/K count as 10, and an ace counts as 1 or 11.</p>
               <h3>On your turn</h3>
-              <p>You are dealt two cards. Choose <b>Hit</b> to take another card, <b>Stand</b> to keep your total, or <b>Double</b> to double your wager and take exactly one more card. The dealer draws until reaching 17.</p>
+              <p>You are dealt two cards. Choose <b>Hit</b> to take another card, <b>Stand</b> to keep your total, or <b>Double</b> to double your wager and take exactly one more card.</p>
             </article>
             <article className="rules-payout">
               <h3>Payouts</h3>
