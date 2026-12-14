@@ -91,13 +91,14 @@
   justify-self: end;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 16px;
   text-align: right;
 }
 
 .profile-actions {
   display: flex;
   align-items: center;
+  margin-left: 8px;
   overflow: hidden;
   border: 1px solid rgba(210, 173, 109, 0.22);
   border-radius: 7px;
@@ -106,6 +107,9 @@
 
 .profile-account {
   display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 8px;
   min-height: 36px;
   padding: 4px 10px;
   border: 0;
@@ -113,6 +117,11 @@
   color: inherit;
   text-align: right;
   cursor: pointer;
+}
+
+.profile-account small,
+.profile-account strong {
+  grid-column: 2;
 }
 
 .profile-account:hover strong,
@@ -246,6 +255,7 @@
 }
 
 .reload-controls {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0;
@@ -253,20 +263,6 @@
   border: 1px solid rgba(98, 211, 147, 0.4);
   border-radius: 7px;
   background: rgba(36, 112, 75, 0.16);
-}
-
-.reload-select {
-  min-height: 34px;
-  padding: 0 8px;
-  border: 0;
-  background: #0b241c;
-  color: #b6d8c3;
-  font-size: 10px;
-}
-
-.reload-select:disabled {
-  cursor: wait;
-  opacity: 0.6;
 }
 
 .visually-hidden {
@@ -302,6 +298,42 @@
 .reload-button:disabled {
   cursor: wait;
   opacity: 0.5;
+}
+
+.reload-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  min-width: 100%;
+  display: grid;
+  overflow: hidden;
+  border: 1px solid rgba(98, 211, 147, 0.4);
+  border-radius: 7px;
+  background: #0b241c;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+}
+
+.reload-menu button {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-bottom: 1px solid rgba(98, 211, 147, 0.16);
+  background: transparent;
+  color: #b6d8c3;
+  cursor: pointer;
+  font-size: 10px;
+  text-align: right;
+}
+
+.reload-menu button:last-child {
+  border-bottom: 0;
+}
+
+.reload-menu button:hover,
+.reload-menu button.selected {
+  background: rgba(36, 112, 75, 0.3);
+  color: #d2f1df;
 }
 
 .logout-button:hover {
@@ -1747,13 +1779,6 @@ footer {
   .reload-button {
     min-height: 30px;
     padding: 0 6px;
-    font-size: 8px;
-  }
-
-  .reload-select {
-    min-height: 30px;
-    max-width: 72px;
-    padding: 0 4px;
     font-size: 8px;
   }
 
