@@ -1,10 +1,53 @@
 import random
-from .deck import Deck_OfCards, evaluate_poker_hand
+from .deck import Deck_OfCards, evaluate_poker_hand, RANK_VALUES
 from .bots import mixed_table_bot_policy
 
 STAGES = ("preflop", "flop", "turn", "river", "showdown")
 
 
+HAND_RANK_LABELS = {
+    0: "High Card",
+    1: "One Pair",
+    2: "Two Pair",
+    3: "Three of a Kind",
+    4: "Straight",
+    5: "Flush",
+    6: "Full House",
+    7: "Four of a Kind",
+    8: "Straight Flush",
+}
+
+
+def describe_viewer_hand(hand, community):
+    if not hand or len(hand) < 2:
+        return None
+
+    # Preflop: only 2 hole cards exist (evaluate_poker_hand needs 5+ cards)
+    if len(community) < 3:
+        v1, v2 = RANK_VALUES[hand[0][:-1]], RANK_VALUES[hand[1][:-1]]
+        high, low = max(v1, v2), min(v1, v2)
+        suited = hand[0][-1] == hand[1][-1]
+        if v1 == v2:
+            tier = "Premium Pocket Pair" if high >= 10 else "Pocket Pair"
+        elif high == 14 and low >= 10:
+            tier = "Premium Broadway"
+        elif high >= 12 and low >= 10:
+            tier = "Strong Broadway"
+        elif suited and (high - low) == 1 and low >= 6:
+            tier = "Suited Connector"
+        elif high == 14:
+            tier = "Ace-High"
+        else:
+            tier = "Speculative Hand"
+        return {"rank": None, "label": tier}
+
+    # Postflop (5 to 7 total cards): use your exact showdown evaluator
+    score = evaluate_poker_hand(hand + community)
+    rank_idx = score[0]
+    label = HAND_RANK_LABELS[rank_idx]
+    if rank_idx == 8 and score[1] == 14:
+        label = "Royal Flush"
+    return {"rank": rank_idx, "label": label}
 
 class PokerTable:
     def __init__(
@@ -28,6 +71,7 @@ class PokerTable:
         self.max_players = max_players
         self.buy_in_cents = buy_in_cents
         self.host_user_id = host_user_id
+        self.bot_policy = bot_policy
         self.status = "idle"
         self.pot = 0
         self.seats = []
@@ -35,7 +79,6 @@ class PokerTable:
         self.dealer_idx = 0
         self.active_seat = 0
         self.winners = []
-        self.bot_policy = mixed_table_bot_policy
 
     def _make_seat(self, seat_id, name="Blank", chips=0, is_bot=False, user_id=None):
         return {
@@ -328,6 +371,7 @@ class PokerTable:
         viewer = self.seats[viewer_seat_id] if 0 <= viewer_seat_id < len(self.seats) else None
         is_viewer_turn = self.status not in ("idle", "showdown") and self.active_seat == viewer_seat_id
         to_call = max(0, self.bet - viewer["current_bet"]) if viewer else 0
+        viewer_hand = describe_viewer_hand(viewer["hand"], self.community) if viewer else None
 
         return {
             "room_code": self.room_code,
@@ -346,6 +390,7 @@ class PokerTable:
             "can_check": is_viewer_turn and to_call == 0,
             "can_call": is_viewer_turn and to_call > 0,
             "can_raise": is_viewer_turn and viewer is not None and (viewer["current_bet"] + viewer["chips"]) > self.bet,
+            "viewer_hand": viewer_hand,
             "seats": serialized_seats,
             "winners": self.winners,
             "chat_messages": list(self.chat_messages),
