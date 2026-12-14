@@ -41,6 +41,9 @@ class AccountProfileApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.get_json())
         self.assertEqual(response.get_json()["user"]["username"], "updateduser")
         self.assertEqual(response.get_json()["user"]["display_name"], "Updated Name")
+        current_account = self.client.get("/api/auth/me").get_json()["user"]
+        self.assertEqual(current_account["username"], "updateduser")
+        self.assertEqual(current_account["display_name"], "Updated Name")
 
         old_login = self.app.test_client().post("/api/auth/login", json={
             "username": "profileuser",
@@ -52,6 +55,18 @@ class AccountProfileApiTests(unittest.TestCase):
         })
         self.assertEqual(old_login.status_code, 401)
         self.assertEqual(new_login.status_code, 200)
+
+    def test_username_only_change_is_persisted(self):
+        response = self.client.post("/api/auth/profile", json={
+            "username": "renameduser",
+            "display_name": "Profile User",
+            "current_password": "OriginalPass123",
+        })
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(
+            self.client.get("/api/auth/me").get_json()["user"]["username"],
+            "renameduser",
+        )
 
     def test_profile_update_requires_current_password_and_unique_username(self):
         wrong_password = self.client.post("/api/auth/profile", json={

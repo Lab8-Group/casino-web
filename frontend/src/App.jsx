@@ -61,6 +61,7 @@ function Header({
   busy,
   reloading,
   onAccount,
+  onRefreshUser,
 }) {
   const [reloadMenuOpen, setReloadMenuOpen] = useState(false);
   const reloadMenuRef = useRef(null);
@@ -87,6 +88,12 @@ function Header({
     setReloadAmount(amount);
     setReloadMenuOpen(false);
     onReload(amount);
+  }
+
+  async function toggleReloadMenu() {
+    if (busy || reloading) return;
+    const refreshedUser = await onRefreshUser();
+    if (refreshedUser) setReloadMenuOpen((open) => !open);
   }
 
   return (
@@ -142,7 +149,7 @@ function Header({
           <button
             className="reload-button"
             type="button"
-            onClick={() => setReloadMenuOpen((open) => !open)}
+            onClick={toggleReloadMenu}
             aria-expanded={reloadMenuOpen}
             aria-haspopup="menu"
             disabled={busy || reloading}
@@ -1549,6 +1556,18 @@ function App() {
     }
   }
 
+  async function refreshAccount() {
+    try {
+      const response = await getCurrentUser();
+      setUser(response.user);
+      setAuthError("");
+      return response.user;
+    } catch (error) {
+      setAuthError(error.message);
+      return null;
+    }
+  }
+
   if (authStatus === "loading") {
     return <main className="auth-page"><p className="loading-label">Connecting to the casino…</p></main>;
   }
@@ -1579,6 +1598,7 @@ function App() {
         busy={logoutBusy}
         reloading={reloadBusy}
         onAccount={() => setAccountOpen(true)}
+        onRefreshUser={refreshAccount}
       />
       {accountOpen && (
         <AccountSettings

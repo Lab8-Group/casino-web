@@ -549,12 +549,15 @@ def update_profile():
     display_name = str(data.get("display_name", "")).strip()
     current_password = data.get("current_password", "")
     new_password = data.get("new_password", "")
+    user = db.session.get(User, current_user.id, with_for_update=True)
+    if user is None:
+        return json_error("Account not found.", 404)
 
     if not USERNAME_RE.match(username):
         return json_error("Username must be 3-20 letters, numbers, or underscores.")
     if not display_name or len(display_name) > 80:
         return json_error("Name must be 1-80 characters.")
-    if not isinstance(current_password, str) or not current_user.check_password(current_password):
+    if not isinstance(current_password, str) or not user.check_password(current_password):
         return json_error("Current password is incorrect.", 403)
     if not isinstance(new_password, str):
         return json_error("New password must be text.")
@@ -562,13 +565,13 @@ def update_profile():
         return json_error("New password must be 8-128 characters.")
 
     existing_user = User.query.filter_by(username=username).first()
-    if existing_user is not None and existing_user.id != current_user.id:
+    if existing_user is not None and existing_user.id != user.id:
         return json_error("That username is already taken.", 409)
 
-    current_user.username = username
-    current_user.display_name = display_name
+    user.username = username
+    user.display_name = display_name
     if new_password:
-        current_user.set_password(new_password)
+        user.set_password(new_password)
 
     try:
         db.session.commit()
@@ -581,13 +584,13 @@ def update_profile():
         return json_error("Could not update your account.", 500)
 
     with bet_lock:
-        table = poker_tables.get(current_user.id)
+        table = poker_tables.get(user.id)
         if table and table.human_mode:
             for seat in table.seats:
-                if seat["user_id"] == current_user.id:
+                if seat["user_id"] == user.id:
                     seat["name"] = display_name
 
-    return jsonify(user=current_user.to_dict())
+    return jsonify(user=user.to_dict())
 
 
 # ---------------------------------------------------------------------------
