@@ -26,9 +26,9 @@ class BlackjackPokerApiTests(unittest.TestCase):
         })
         self.client = self.app.test_client()
         response = self.client.post("/api/auth/signup", json={
-            "username": "gardenstester",
-            "password": "GardensTest123",
-            "display_name": "Gardens Tester",
+            "username": "decksidetester",
+            "password": "DecksideTest123",
+            "display_name": "Deckside Tester",
         })
         self.assertEqual(response.status_code, 201, response.get_json())
 

@@ -59,9 +59,9 @@ function Header({
   return (
     <header className="topbar">
       <button className="brand" type="button" onClick={() => setPage("lobby")}>
-        <span className="brand-mark">R</span>
+        <span className="brand-mark">DC</span>
         <span>
-          <strong>ROYAL FLUSH</strong>
+          <strong>DECKSIDE</strong>
           <small>CASINO</small>
         </span>
       </button>
@@ -194,8 +194,8 @@ function AuthScreen({ onAuthenticated, initialError }) {
     <main className="auth-page">
       <section className="auth-card">
         <div className="auth-brand">
-          <span className="brand-mark">R</span>
-          <p className="eyebrow">ROYAL FLUSH CASINO</p>
+          <span className="brand-mark">DC</span>
+          <p className="eyebrow">DECKSIDE CASINO</p>
         </div>
         <h1>{mode === "login" ? "Welcome back." : "Join the table."}</h1>
         <p className="auth-copy">
@@ -298,8 +298,7 @@ function Lobby({ user, onPlay }) {
         <p className="eyebrow">WELCOME, {(user.display_name || user.username).toUpperCase()}</p>
         <h1>Choose your game.</h1>
         <p className="hero-copy">
-          Your balance is {formatMoney(user.balance_cents)}. Choose a table to
-          begin; wagers and results are managed by the casino server.
+          Choose a table to begin; wagers and results are managed by the casino server.
         </p>
         <div className="hero-stats">
           <div><strong>Blackjack</strong><span>Dealer table</span></div>
@@ -362,7 +361,7 @@ function RulesPage({ onPlay }) {
         <p className="eyebrow">HOW TO PLAY</p>
         <h1>Table rules,<br />made clear.</h1>
         <p>
-          Quick guides to the games available at Royal Flush Casino. These
+          Quick guides to the games available at Deckside Casino. These
           tables use play-money balances; no real-money deposits are processed.
         </p>
       </section>
@@ -382,7 +381,7 @@ function RulesPage({ onPlay }) {
               <h3>Objective</h3>
               <p>Beat the dealer by getting closer to 21 without going over. Number cards count at face value, J/Q/K count as 10, and an ace counts as 1 or 11.</p>
               <h3>On your turn</h3>
-              <p>You are dealt two cards. Choose <b>Hit</b> to take another card, <b>Stand</b> to keep your total, or <b>Double</b> to double your wager and take exactly one more card. The dealer draws until reaching 17.</p>
+              <p>You are dealt two cards. Choose <b>Hit</b> to take another card, <b>Stand</b> to keep your total, or <b>Double</b> to double your wager and take exactly one more card.</p>
             </article>
             <article className="rules-payout">
               <h3>Payouts</h3>
@@ -434,7 +433,7 @@ function RulesPage({ onPlay }) {
           <div className="rules-section-heading">
             <span className="rules-index">03</span>
             <div>
-              <p className="eyebrow">ROYAL FLUSH CASINO </p>
+              <p className="eyebrow">DECKSIDE CASINO </p>
               <h2>Blackjack Poker</h2>
             </div>
             <button type="button" onClick={() => onPlay("blackjackPoker")}>Play Blackjack Poker →</button>
@@ -449,7 +448,7 @@ function RulesPage({ onPlay }) {
             </article>
             <article className="rules-payout">
               <h3>Published hand chart</h3>
-              <ol className="gardens-rankings">
+              <ol className="royal-flush-rankings">
                 <li><span>Two Aces of Hearts</span><b>3:1</b></li>
                 <li><span>Blackjack (ace + 10-value)</span><b>6:5</b></li>
                 <li><span>Split Aces of Hearts</span><b>Even</b></li>
@@ -461,7 +460,7 @@ function RulesPage({ onPlay }) {
           </div>
         </section>
       </div>
-      <p className="rules-disclaimer">Rules summarize this app&apos;s current implementation and the Royal Flush Casino published hand chart. Play responsibly.</p>
+      <p className="rules-disclaimer">Rules summarize this app&apos;s current implementation and the Deckside Casino published hand chart. Play responsibly.</p>
     </main>
   );
 }
@@ -533,7 +532,7 @@ function BlackjackPokerGame({ user, setUser }) {
     <main className="game-page">
       <div className="game-heading">
         <div>
-          <p className="eyebrow">ROYAL FLUSH CASINO · SERVER-DEALT</p>
+          <p className="eyebrow">DECKSIDE CASINO · SERVER-DEALT</p>
           <h1>Blackjack Poker</h1>
           <p>
             Build the strongest total. Two aces of hearts is the top hand.
@@ -1193,7 +1192,7 @@ function App() {
       {page === "blackjackPoker" && <BlackjackPokerGame user={user} setUser={updateUser} />}
       {page === "rules" && <RulesPage onPlay={setPage} />}
       <footer>
-        <span>ROYAL FLUSH CASINO</span>
+        <span>DECKSIDE CASINO</span>
         <span>Play responsibly · 21+</span>
       </footer>
     </div>

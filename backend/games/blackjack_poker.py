@@ -55,7 +55,7 @@ def _normalize_card(card: str | Mapping[str, str]) -> tuple[str, str]:
 def evaluate_hand(
     cards: list[str | Mapping[str, str]], was_split: bool = False
 ) -> HandValue:
-    """Evaluate a hand using the Gardens Casino Blackjack Poker hand chart."""
+    """Evaluate a hand using the Deckside Casino Blackjack Poker hand chart."""
     if not cards:
         raise ValueError("A hand must contain at least one card")
 
