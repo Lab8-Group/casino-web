@@ -52,7 +52,7 @@ def describe_viewer_hand(hand, community, num_opponents=1):
     return {"rank": rank_idx, "label": label, "win_chance": win_chance}
 
 
-def _estimate_win_chance(hand, community, num_opponents, trials=250):
+def _estimate_win_chance(hand, community, num_opponents, trials=400):
     if num_opponents <= 0:
         return 100
     known = set(hand + community)
@@ -62,12 +62,13 @@ def _estimate_win_chance(hand, community, num_opponents, trials=250):
         for s in ("S", "H", "D", "C")
         if f"{r}{s}" not in known
     ]
+    rng = random.Random((tuple(sorted(hand)), tuple(sorted(community)), num_opponents))
     needed_board = 5 - len(community)
     needed_total = needed_board + (2 * num_opponents)
     wins = 0.0
 
     for _ in range(trials):
-        drawn = random.sample(deck, needed_total)
+        drawn = rng.sample(deck, needed_total)
         board = community + drawn[:needed_board]
         hero_score = evaluate_poker_hand(hand + board)
 
@@ -88,7 +89,6 @@ def _estimate_win_chance(hand, community, num_opponents, trials=250):
             wins += 1.0 / ties
 
     return round((wins / trials) * 100)
-
 class PokerTable:
     def __init__(
         self,
