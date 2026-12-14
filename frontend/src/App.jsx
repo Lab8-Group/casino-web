@@ -701,11 +701,26 @@ function BlackjackGame({ user, setUser }) {
           </div>
 
           {error && <div className="error-banner" role="alert">{error}</div>}
+          {round && !active && (
+            <div className="settlement-card" role="status">
+              <span>Total returned (includes wager)</span>
+              <strong>{formatMoney(round.payout_cents)}</strong>
+              <span className="settlement-result">
+                {round.net_result_cents > 0
+                  ? `Net win: ${formatMoney(round.net_result_cents)}`
+                  : round.net_result_cents === 0
+                    ? "Net result: even"
+                    : `Net loss: ${formatMoney(Math.abs(round.net_result_cents))}`}
+              </span>
+            </div>
+          )}
           <div className="rules-card">
-            <strong>Blackjack pays 3:2</strong>
-            <div><span>1</span><p>Dealer stands on 17</p><b>Hit</b></div>
-            <div><span>2</span><p>Same total</p><b>Push</b></div>
-            <div><span>3</span><p>Over 21</p><b>Bust</b></div>
+            <strong>Regular win returns 2× wager</strong>
+            <div><span>1</span><p>$50 wager win</p><b>$100 back</b></div>
+            <div><span>2</span><p>Natural blackjack</p><b>3:2 profit</b></div>
+            <div><span>3</span><p>Dealer stands on 17</p><b>Rule</b></div>
+            <div><span>4</span><p>Same total</p><b>Push</b></div>
+            <div><span>5</span><p>Over 21</p><b>Bust</b></div>
           </div>
         </aside>
       </section>

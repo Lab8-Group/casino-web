@@ -3,6 +3,9 @@ from .deck import BLACKJACK, Deck_OfCards, is_blackjack, score_black_hand
 DEALER_STANDS_ON = 17
 SHOE_DECKS = 6
 RESHUFFLE_THRESHOLD = 52
+WIN_RETURN_MULTIPLIER = 2
+BLACKJACK_RETURN_MULTIPLIER_NUMERATOR = 5
+BLACKJACK_RETURN_MULTIPLIER_DENOMINATOR = 2
 
 SUIT_TO_WORD = {"S": "spades", "H": "hearts", "D": "diamonds", "C": "clubs"}
 WORD_TO_SUIT = {v: k for k, v in SUIT_TO_WORD.items()}
@@ -113,6 +116,7 @@ class BlackjackTable:
                 self.resolve_round()
 
     def resolve_round(self):
+        """Settle the hand; payout is the total returned, including the wager."""
         self.status = "resolved"
         player_score = score_black_hand(self.player_hand)
 
@@ -128,7 +132,10 @@ class BlackjackTable:
 
         if is_blackjack(self.player_hand):
             self.outcome = "blackjack"
-            self.payout = self.bet * 5 // 2
+            self.payout = (
+                self.bet * BLACKJACK_RETURN_MULTIPLIER_NUMERATOR
+                // BLACKJACK_RETURN_MULTIPLIER_DENOMINATOR
+            )
             return
 
         if is_blackjack(self.dealer_hand):
@@ -143,7 +150,7 @@ class BlackjackTable:
 
         if dealer_score > BLACKJACK or player_score > dealer_score:
             self.outcome = "win"
-            self.payout = self.bet * 2
+            self.payout = self.bet * WIN_RETURN_MULTIPLIER
         elif player_score == dealer_score:
             self.outcome = "push"
             self.payout = self.bet

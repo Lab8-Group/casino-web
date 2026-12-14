@@ -265,6 +265,7 @@ def serialize_round(game_round, user=None, reveal=False):
         "id": game_round.id,
         "bet_cents": game_round.bet_cents,
         "payout_cents": game_round.payout_cents,
+        "net_result_cents": game_round.payout_cents - game_round.bet_cents,
         "status": game_round.status,
         "result": game_round.result,
         "player_cards": game_round.player_cards,
