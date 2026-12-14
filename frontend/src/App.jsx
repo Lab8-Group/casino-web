@@ -1288,9 +1288,11 @@ function PokerGame({ user, setUser }) {
                     <strong>{seat.name}{seat.is_viewer ? " (You)" : ""}</strong>
                     <span>{seat.is_bot ? "BOT" : "PLAYER"}</span>
                   </div>
-                  <p className="seat-hand-rank">
-                      <strong>{table.viewer_hand.label}</strong>
-                 </p>
+                  {seat.is_viewer && table.viewer_hand && (
+                   <p className="seat-hand-rank">
+                     <strong>{table.viewer_hand.label}</strong>
+                   </p>
+                  )}
                   <p className="seat-stack">Stack {formatMoney(seat.chips)}</p>
                   {seat.hand.length > 0 && (
                     <CardRow cards={seat.hand} theme={theme} size="sm" />
