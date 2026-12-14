@@ -33,6 +33,10 @@ export function getCurrentUser() {
   return request("/auth/me");
 }
 
+export function updateAccountProfile(profile) {
+  return post("/auth/profile", profile);
+}
+
 export function loginAccount(credentials) {
   return post("/auth/login", credentials);
 }

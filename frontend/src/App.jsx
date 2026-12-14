@@ -21,6 +21,7 @@ import {
   startNextPokerHand,
   startPokerTable,
   sendPokerChatMessage,
+  updateAccountProfile,
 } from "./api/casinoApi";
 import "./App.css";
 
@@ -59,6 +60,7 @@ function Header({
   setReloadAmount,
   busy,
   reloading,
+  onAccount,
 }) {
   return (
     <header className="topbar">
@@ -146,6 +148,13 @@ function Header({
           </button>
         </div>
         <button
+          className="logout-button account-button"
+          type="button"
+          onClick={onAccount}
+        >
+          Account
+        </button>
+        <button
           className="logout-button"
           type="button"
           onClick={onLogout}
@@ -155,6 +164,135 @@ function Header({
         </button>
       </div>
     </header>
+  );
+}
+
+function AccountSettings({ user, onClose, onSaved }) {
+  const [username, setUsername] = useState(user.username);
+  const [displayName, setDisplayName] = useState(user.display_name || "");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [saved, setSaved] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setError("");
+    setSaved(false);
+    if (newPassword !== confirmPassword) {
+      setError("New passwords do not match.");
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const response = await updateAccountProfile({
+        username,
+        display_name: displayName,
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      onSaved(response.user);
+      setUsername(response.user.username);
+      setDisplayName(response.user.display_name);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setSaved(true);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="account-overlay" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }}>
+      <section
+        className="account-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="account-settings-title"
+      >
+        <button className="account-close" type="button" onClick={onClose} aria-label="Close account settings">
+          ×
+        </button>
+        <p className="eyebrow">ACCOUNT</p>
+        <h2 id="account-settings-title">Account settings</h2>
+        <p className="account-settings-copy">Update your username or name, or choose a new password.</p>
+        <form className="auth-form account-form" onSubmit={submit}>
+          <label>
+            Username
+            <input
+              autoComplete="username"
+              minLength={3}
+              maxLength={20}
+              pattern="[A-Za-z0-9_]{3,20}"
+              required
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+            />
+          </label>
+          <label>
+            Name
+            <input
+              autoComplete="name"
+              maxLength={80}
+              required
+              value={displayName}
+              onChange={(event) => setDisplayName(event.target.value)}
+            />
+          </label>
+          <label>
+            Current password <span className="optional-label">required to save changes</span>
+            <input
+              type="password"
+              autoComplete="current-password"
+              required
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+            />
+          </label>
+          <label>
+            New password <span className="optional-label">leave blank to keep current</span>
+            <input
+              type="password"
+              autoComplete="new-password"
+              minLength={8}
+              maxLength={128}
+              value={newPassword}
+              onChange={(event) => setNewPassword(event.target.value)}
+            />
+          </label>
+          {newPassword && (
+            <label>
+              Confirm new password
+              <input
+                type="password"
+                autoComplete="new-password"
+                required
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+              />
+            </label>
+          )}
+          {error && <div className="error-banner" role="alert">{error}</div>}
+          {saved && <p className="account-success" role="status">Account updated.</p>}
+          <div className="account-actions">
+            <button className="auth-submit" type="submit" disabled={busy}>
+              {busy ? "Saving…" : "Save changes"}
+            </button>
+            <button className="account-cancel" type="button" onClick={onClose} disabled={busy}>
+              Close
+            </button>
+          </div>
+        </form>
+      </section>
+    </div>
   );
 }
 
@@ -1309,6 +1447,7 @@ function App() {
   const [logoutBusy, setLogoutBusy] = useState(false);
   const [reloadBusy, setReloadBusy] = useState(false);
   const [reloadAmount, setReloadAmount] = useState(100_000);
+  const [accountOpen, setAccountOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -1390,7 +1529,15 @@ function App() {
         setReloadAmount={setReloadAmount}
         busy={logoutBusy}
         reloading={reloadBusy}
+        onAccount={() => setAccountOpen(true)}
       />
+      {accountOpen && (
+        <AccountSettings
+          user={user}
+          onClose={() => setAccountOpen(false)}
+          onSaved={setUser}
+        />
+      )}
       {authError && <div className="global-error error-banner" role="alert">{authError}</div>}
       {page === "lobby" && <Lobby user={user} onPlay={setPage} />}
       {page === "blackjack" && <BlackjackGame user={user} setUser={updateUser} />}
