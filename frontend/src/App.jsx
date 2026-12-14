@@ -95,6 +95,13 @@ function Header({
         >
           Blackjack Poker
         </button>
+        <button
+          type="button"
+          className={page === "rules" ? "active" : ""}
+          onClick={() => setPage("rules")}
+        >
+          Rules
+        </button>
       </nav>
 
       <div className="profile">
@@ -341,6 +348,120 @@ function Lobby({ user, onPlay }) {
           </div>
         </article>
       </section>
+      <button className="rules-link" type="button" onClick={() => onPlay("rules")}>
+        New to the tables? Read the game rules <span>→</span>
+      </button>
+    </main>
+  );
+}
+
+function RulesPage({ onPlay }) {
+  return (
+    <main className="rules-page">
+      <section className="rules-hero">
+        <p className="eyebrow">HOW TO PLAY</p>
+        <h1>Table rules,<br />made clear.</h1>
+        <p>
+          Quick guides to the games available at Royal Flush Casino. These
+          tables use play-money balances; no real-money deposits are processed.
+        </p>
+      </section>
+
+      <div className="rules-sections">
+        <section className="rules-section" id="blackjack-rules">
+          <div className="rules-section-heading">
+            <span className="rules-index">01</span>
+            <div>
+              <p className="eyebrow">THE CLASSIC</p>
+              <h2>Blackjack</h2>
+            </div>
+            <button type="button" onClick={() => onPlay("blackjack")}>Play Blackjack →</button>
+          </div>
+          <div className="rules-content-grid">
+            <article className="rules-copy">
+              <h3>Objective</h3>
+              <p>Beat the dealer by getting closer to 21 without going over. Number cards count at face value, J/Q/K count as 10, and an ace counts as 1 or 11.</p>
+              <h3>On your turn</h3>
+              <p>You are dealt two cards. Choose <b>Hit</b> to take another card, <b>Stand</b> to keep your total, or <b>Double</b> to double your wager and take exactly one more card. The dealer draws until reaching 17.</p>
+            </article>
+            <article className="rules-payout">
+              <h3>Payouts</h3>
+              <div><span>Regular win</span><strong>2× wager returned</strong></div>
+              <div><span>Natural blackjack</span><strong>2.5× wager returned</strong></div>
+              <div><span>Push (tie)</span><strong>Wager returned</strong></div>
+              <div><span>Loss or bust</span><strong>No payout</strong></div>
+              <p>Example: a $50 regular win returns $100 total ($50 stake + $50 winnings).</p>
+            </article>
+          </div>
+        </section>
+
+        <section className="rules-section" id="holdem-rules">
+          <div className="rules-section-heading">
+            <span className="rules-index">02</span>
+            <div>
+              <p className="eyebrow">COMMUNITY-CARD POKER</p>
+              <h2>Texas Hold&apos;em</h2>
+            </div>
+            <button type="button" onClick={() => onPlay("poker")}>Play Hold&apos;em →</button>
+          </div>
+          <div className="rules-content-grid">
+            <article className="rules-copy">
+              <h3>Objective</h3>
+              <p>Make the best five-card poker hand using any combination of your two private cards and the five community cards. The best hand wins the pot; if hands tie, the pot is split.</p>
+              <h3>Betting rounds</h3>
+              <p>Each hand moves through pre-flop, flop (three community cards), turn (fourth card), and river (fifth card). On your turn you may <b>Fold</b>, <b>Check</b> when no bet is due, <b>Call</b> a bet, or <b>Raise</b>. Players who remain see a showdown.</p>
+              <p>The table posts small and big blinds before dealing. Opponents are computer-controlled players.</p>
+            </article>
+            <article className="rules-payout">
+              <h3>Hand rankings</h3>
+              <ol className="hand-rankings">
+                <li><span>Royal / straight flush</span><b>Highest</b></li>
+                <li><span>Four of a kind</span></li>
+                <li><span>Full house</span></li>
+                <li><span>Flush</span></li>
+                <li><span>Straight</span></li>
+                <li><span>Three of a kind</span></li>
+                <li><span>Two pair</span></li>
+                <li><span>One pair</span></li>
+                <li><span>High card</span><b>Lowest</b></li>
+              </ol>
+              <p>Folded players leave the hand and cannot win the pot. The table stack is separate from your account balance until you cash out.</p>
+            </article>
+          </div>
+        </section>
+
+        <section className="rules-section" id="blackjack-poker-rules">
+          <div className="rules-section-heading">
+            <span className="rules-index">03</span>
+            <div>
+              <p className="eyebrow">GARDENS CASINO VARIANT</p>
+              <h2>Blackjack Poker</h2>
+            </div>
+            <button type="button" onClick={() => onPlay("blackjackPoker")}>Play Blackjack Poker →</button>
+          </div>
+          <div className="rules-content-grid">
+            <article className="rules-copy">
+              <h3>Objective and card values</h3>
+              <p>Compete against the player-dealer. Number cards count at face value, 10/J/Q/K count as 10, and an ace counts as 1 or 11 when that keeps the hand at 21 or below. The best total up to 21 wins, unless a special rule applies.</p>
+              <h3>Play and showdown</h3>
+              <p>After the initial two-card deal, choose <b>Hit</b>, <b>Stand</b>, or <b>Split</b> when your first two cards match in rank. The dealer draws to at least 17. Equal totals at 21 or less push.</p>
+              <p>For a hand over 21, the player loses except when the dealer has exactly three cards totaling 26; that result is a push. Two Aces of Hearts is the highest hand and beats other hands.</p>
+            </article>
+            <article className="rules-payout">
+              <h3>Published hand chart</h3>
+              <ol className="gardens-rankings">
+                <li><span>Two Aces of Hearts</span><b>3:1</b></li>
+                <li><span>Blackjack (ace + 10-value)</span><b>6:5</b></li>
+                <li><span>Split Aces of Hearts</span><b>Even</b></li>
+                <li><span>Split ace + 10-value</span><b>Even</b></li>
+                <li><span>Totals 21 down to 12</span><b>Even</b></li>
+              </ol>
+              <p>Split Aces receive one additional card and then stand. This implementation permits one split. A six-deck shoe is used so the special two-Aces-of-Hearts hand can be dealt.</p>
+            </article>
+          </div>
+        </section>
+      </div>
+      <p className="rules-disclaimer">Rules summarize this app&apos;s current implementation and the Gardens Casino published hand chart. Play responsibly.</p>
     </main>
   );
 }
@@ -416,7 +537,6 @@ function BlackjackPokerGame({ user, setUser }) {
           <h1>Blackjack Poker</h1>
           <p>
             Build the strongest total. Two aces of hearts is the top hand.
-            Balance: {formatMoney(user.balance_cents)}.
           </p>
         </div>
         <ThemePicker theme={theme} setTheme={setTheme} />
@@ -618,7 +738,7 @@ function BlackjackGame({ user, setUser }) {
         <div>
           <p className="eyebrow">SERVER-DEALT TABLE</p>
           <h1>Blackjack</h1>
-          <p>Hit, stand, or double down. Your account balance is {formatMoney(user.balance_cents)}.</p>
+          <p>Hit, stand, or double down.</p>
         </div>
         <ThemePicker theme={theme} setTheme={setTheme} />
       </div>
@@ -1071,6 +1191,7 @@ function App() {
       {page === "blackjack" && <BlackjackGame user={user} setUser={updateUser} />}
       {page === "poker" && <PokerGame user={user} setUser={updateUser} />}
       {page === "blackjackPoker" && <BlackjackPokerGame user={user} setUser={updateUser} />}
+      {page === "rules" && <RulesPage onPlay={setPage} />}
       <footer>
         <span>ROYAL FLUSH CASINO</span>
         <span>Play responsibly · 21+</span>

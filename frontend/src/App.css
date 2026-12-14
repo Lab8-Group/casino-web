@@ -257,6 +257,218 @@
   text-transform: uppercase;
 }
 
+.rules-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 24px;
+  padding: 10px 0;
+  border: 0;
+  background: transparent;
+  color: #d2ad6d;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.rules-link:hover {
+  color: #f0d7a4;
+}
+
+.rules-page {
+  width: min(1180px, calc(100% - 40px));
+  margin: 0 auto;
+  padding: 72px 0 80px;
+}
+
+.rules-hero {
+  max-width: 720px;
+  padding-bottom: 48px;
+}
+
+.rules-hero h1 {
+  margin: 0;
+  color: #fffaf0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(52px, 7vw, 82px);
+  font-weight: 500;
+  letter-spacing: -0.045em;
+  line-height: 0.98;
+}
+
+.rules-hero > p:last-child {
+  max-width: 580px;
+  margin: 22px 0 0;
+  color: #9ab0a7;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.rules-sections {
+  display: grid;
+  gap: 18px;
+}
+
+.rules-section {
+  padding: clamp(22px, 4vw, 38px);
+  border: 1px solid rgba(220, 190, 138, 0.16);
+  border-radius: 17px;
+  background: linear-gradient(145deg, rgba(17, 47, 39, 0.87), rgba(7, 25, 21, 0.94));
+}
+
+.rules-section-heading {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid rgba(220, 190, 138, 0.13);
+}
+
+.rules-index {
+  color: rgba(210, 173, 109, 0.62);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 28px;
+}
+
+.rules-section-heading .eyebrow {
+  margin-bottom: 4px;
+  font-size: 9px;
+}
+
+.rules-section-heading h2 {
+  margin: 0;
+  color: #fffaf0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 30px;
+  font-weight: 500;
+}
+
+.rules-section-heading button {
+  padding: 9px 12px;
+  border: 1px solid rgba(210, 173, 109, 0.38);
+  border-radius: 7px;
+  background: rgba(210, 173, 109, 0.06);
+  color: #dfc38d;
+  cursor: pointer;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.rules-section-heading button:hover {
+  background: rgba(210, 173, 109, 0.16);
+}
+
+.rules-content-grid {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: clamp(22px, 5vw, 60px);
+  padding-top: 24px;
+}
+
+.rules-copy h3,
+.rules-payout h3 {
+  margin: 0 0 8px;
+  color: #e6d3ad;
+  font-size: 12px;
+}
+
+.rules-copy p,
+.rules-payout > p {
+  margin: 0 0 20px;
+  color: #91a89e;
+  font-size: 12px;
+  line-height: 1.75;
+}
+
+.rules-copy p:last-child,
+.rules-payout > p:last-child {
+  margin-bottom: 0;
+}
+
+.rules-copy b {
+  color: #d9c294;
+}
+
+.rules-payout {
+  padding: 19px;
+  border: 1px solid rgba(210, 173, 109, 0.12);
+  border-radius: 11px;
+  background: rgba(0, 12, 9, 0.24);
+}
+
+.rules-payout h3 {
+  margin-bottom: 13px;
+  color: #c6a970;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.rules-payout > div,
+.gardens-rankings li,
+.hand-rankings li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid rgba(210, 173, 109, 0.09);
+  color: #9aafa6;
+  font-size: 11px;
+}
+
+.rules-payout > div strong,
+.gardens-rankings b,
+.hand-rankings b {
+  color: #dfc38d;
+  font-size: 10px;
+  text-align: right;
+}
+
+.rules-payout > p {
+  margin-top: 14px;
+  color: #748a81;
+  font-size: 10px;
+}
+
+.gardens-rankings,
+.hand-rankings {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.hand-rankings {
+  counter-reset: hand-rank;
+}
+
+.hand-rankings li {
+  counter-increment: hand-rank;
+}
+
+.hand-rankings li::before {
+  content: counter(hand-rank);
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(210, 173, 109, 0.1);
+  color: #c6a970;
+  font-size: 9px;
+}
+
+.hand-rankings li span {
+  flex: 1;
+}
+
+.rules-disclaimer {
+  margin: 22px 0 0;
+  color: #627a70;
+  font-size: 10px;
+  line-height: 1.6;
+}
+
 .game-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1178,7 +1390,8 @@ footer {
 
   .game-grid,
   .game-card.featured,
-  .table-shell {
+  .table-shell,
+  .rules-content-grid {
     grid-template-columns: 1fr;
   }
 
@@ -1262,9 +1475,24 @@ footer {
   }
 
   .lobby,
-  .game-page {
+  .game-page,
+  .rules-page {
     width: min(100% - 24px, 1180px);
     padding-top: 44px;
+  }
+
+  .rules-section-heading {
+    grid-template-columns: auto 1fr;
+    gap: 12px;
+  }
+
+  .rules-section-heading button {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .rules-section-heading h2 {
+    font-size: 25px;
   }
 
   .hero-stats {
