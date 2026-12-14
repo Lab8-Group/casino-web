@@ -93,7 +93,7 @@ class GameRound(db.Model):
 
 
 class BlackjackPokerRound(db.Model):
-    """One Gardens Blackjack Poker wager, including its server-owned deck."""
+    """One Deckside Blackjack Poker wager, including its server-owned deck."""
 
     __tablename__ = "blackjack_poker_rounds"
 

@@ -1,4 +1,4 @@
-# app.py - Royal Flush Casino API and React host
+# app.py - Deckside Casino API and React host
 
 import os
 import re
@@ -718,7 +718,7 @@ def blackjack_action():
 
 
 # ---------------------------------------------------------------------------
-# Gardens Blackjack Poker
+# Deckside Blackjack Poker
 # ---------------------------------------------------------------------------
 
 
