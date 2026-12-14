@@ -15,6 +15,7 @@ class BlackjackPokerRulesTests(unittest.TestCase):
         split_blackjack = evaluate_hand(["AH", "10S"], was_split=True)
 
         self.assertEqual((ordinary_pair.rank, ordinary_pair.profit_numerator), (1, 3))
+        self.assertEqual(ordinary_pair.total, 22)
         self.assertEqual((split_pair.rank, split_pair.profit_numerator), (3, 1))
         self.assertEqual((blackjack.rank, blackjack.profit_numerator), (2, 6))
         self.assertEqual((split_blackjack.rank, split_blackjack.profit_numerator), (4, 1))

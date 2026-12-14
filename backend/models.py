@@ -35,6 +35,9 @@ class User(db.Model, UserMixin):
     rounds: Mapped[list["GameRound"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    blackjack_poker_rounds: Mapped[list["BlackjackPokerRound"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
     transactions: Mapped[list["Transaction"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
@@ -87,6 +90,30 @@ class GameRound(db.Model):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="rounds")
+
+
+class BlackjackPokerRound(db.Model):
+    """One Gardens Blackjack Poker wager, including its server-owned deck."""
+
+    __tablename__ = "blackjack_poker_rounds"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    bet_cents: Mapped[int] = mapped_column(Integer, nullable=False)
+    payout_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active")
+    result: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    player_hands: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    active_hand: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    dealer_cards: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    deck: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    dealer_hidden: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, index=True
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    user: Mapped["User"] = relationship(back_populates="blackjack_poker_rounds")
 
 
 class Transaction(db.Model):

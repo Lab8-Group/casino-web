@@ -10,8 +10,10 @@ dependencies = [
     "flask-cors",
     "flask-jwt-extended>=4.7.4",
     "flask-login>=0.6.3",
+    "flask-sqlalchemy>=3.1.1",
     "gunicorn",
     "python-dotenv>=1.2.4",
+    "sqlalchemy>=2.1.10",
 ]
 
 [tool.uv]

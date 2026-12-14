@@ -1,58 +1,51 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import PlayingCard from "./Card";
+import {
+  actOnBlackjackRound,
+  actOnBlackjackPokerRound,
+  actOnPokerTable,
+  cashOutPokerTable,
+  getBlackjackRound,
+  getBlackjackPokerRound,
+  getCurrentUser,
+  getPokerTable,
+  loginAccount,
+  logoutAccount,
+  reloadPlayMoney,
+  signupAccount,
+  startBlackjackRound,
+  startBlackjackPokerRound,
+  startNextPokerHand,
+  startPokerTable,
+} from "./api/casinoApi";
 import "./App.css";
 
-const SUITS = ["S", "H", "D", "C"];
-const RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
-const BETS = [25, 50, 100, 250];
+const BLACKJACK_BETS = [500, 1000, 2500, 5000];
+const POKER_BUY_INS = [5000, 10000, 25000, 50000];
 
-function makeDeck() {
-  return RANKS.flatMap((rank) => SUITS.map((suit) => `${rank}${suit}`))
-    .map((card) => ({ card, sort: Math.random() }))
-    .sort((a, b) => a.sort - b.sort)
-    .map(({ card }) => card);
+function formatMoney(cents = 0) {
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+  }).format(cents / 100);
 }
 
-function scoreHand(hand) {
-  let score = 0;
-  let aces = 0;
-
-  for (const card of hand) {
-    const rank = card.slice(0, -1);
-    if (rank === "A") {
-      score += 11;
-      aces += 1;
-    } else if (["10", "J", "Q", "K"].includes(rank)) {
-      score += 10;
-    } else {
-      score += Number(rank);
-    }
-  }
-
-  while (score > 21 && aces > 0) {
-    score -= 10;
-    aces -= 1;
-  }
-
-  return score;
-}
-
-function CardRow({ cards, hiddenCount = 0, theme }) {
+function CardRow({ cards, theme, size = "lg" }) {
   return (
-    <div className="card-row" aria-label={`${cards.length} cards`}>
+    <div className="card-row">
       {cards.map((card, index) => (
         <PlayingCard
-          key={`${card}-${index}`}
-          card={index < hiddenCount ? "HIDDEN" : card}
+          key={`${typeof card === "string" ? card : `${card.rank}${card.suit}`}-${index}`}
+          card={card}
           theme={theme}
-          size="lg"
+          size={size}
         />
       ))}
     </div>
   );
 }
 
-function Header({ page, setPage }) {
+function Header({ page, setPage, user, onLogout, onReload, busy, reloading }) {
   return (
     <header className="topbar">
       <button className="brand" type="button" onClick={() => setPage("lobby")}>
@@ -73,8 +66,22 @@ function Header({ page, setPage }) {
         </button>
         <button
           type="button"
-          className={page === "game" ? "active" : ""}
-          onClick={() => setPage("game")}
+          className={page === "blackjack" ? "active" : ""}
+          onClick={() => setPage("blackjack")}
+        >
+          Blackjack
+        </button>
+        <button
+          type="button"
+          className={page === "poker" ? "active" : ""}
+          onClick={() => setPage("poker")}
+        >
+          Texas Hold&apos;em
+        </button>
+        <button
+          type="button"
+          className={page === "blackjackPoker" ? "active" : ""}
+          onClick={() => setPage("blackjackPoker")}
         >
           Blackjack Poker
         </button>
@@ -83,68 +90,228 @@ function Header({ page, setPage }) {
       <div className="profile">
         <span className="status-dot" />
         <span>
-          <small>PLAYER BALANCE</small>
-          <strong>$1,250.00</strong>
+          <small>{user.display_name || user.username}</small>
+          <strong>{formatMoney(user.balance_cents)}</strong>
         </span>
+        <button
+          className="reload-button"
+          type="button"
+          onClick={onReload}
+          disabled={busy || reloading || user.balance_cents > 20_000}
+          title={user.balance_cents > 20_000
+            ? "Cash reload is available when your balance is $200 or less."
+            : "Add $1,000 in demo play money"}
+        >
+          {reloading
+            ? "Reloading…"
+            : user.balance_cents > 20_000
+              ? "Reload at $200"
+              : "Cash reload +$1,000"}
+        </button>
+        <button
+          className="logout-button"
+          type="button"
+          onClick={onLogout}
+          disabled={busy}
+        >
+          Sign out
+        </button>
       </div>
     </header>
   );
 }
 
-function Lobby({ onPlay }) {
+function AuthScreen({ onAuthenticated, initialError }) {
+  const [mode, setMode] = useState("login");
+  const [username, setUsername] = useState("");
+  const [displayName, setDisplayName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState(initialError || "");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setError("");
+    setBusy(true);
+
+    try {
+      const response = mode === "login"
+        ? await loginAccount({ username, password })
+        : await signupAccount({
+          username,
+          password,
+          display_name: displayName,
+          email,
+        });
+      onAuthenticated(response.user);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function changeMode(nextMode) {
+    setMode(nextMode);
+    setError("");
+  }
+
+  return (
+    <main className="auth-page">
+      <section className="auth-card">
+        <div className="auth-brand">
+          <span className="brand-mark">R</span>
+          <p className="eyebrow">ROYAL FLUSH CASINO</p>
+        </div>
+        <h1>{mode === "login" ? "Welcome back." : "Join the table."}</h1>
+        <p className="auth-copy">
+          Sign in to play with your account balance and saved game sessions.
+        </p>
+
+        <div className="auth-tabs">
+          <button
+            type="button"
+            className={mode === "login" ? "active" : ""}
+            onClick={() => changeMode("login")}
+          >
+            Sign in
+          </button>
+          <button
+            type="button"
+            className={mode === "signup" ? "active" : ""}
+            onClick={() => changeMode("signup")}
+          >
+            Create account
+          </button>
+        </div>
+
+        <form className="auth-form" onSubmit={submit}>
+          {mode === "signup" && (
+            <>
+              <label>
+                Display name
+                <input
+                  autoComplete="name"
+                  maxLength="80"
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                  placeholder="Your name at the table"
+                />
+              </label>
+              <label>
+                Email <span className="optional-label">optional</span>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="you@example.com"
+                />
+              </label>
+            </>
+          )}
+          <label>
+            Username
+            <input
+              autoComplete="username"
+              minLength="3"
+              maxLength="20"
+              required
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+              placeholder="Your username"
+            />
+          </label>
+          <label>
+            Password
+            <input
+              type="password"
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
+              minLength={mode === "signup" ? 8 : undefined}
+              required
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder={mode === "signup" ? "At least 8 characters" : "Your password"}
+            />
+          </label>
+          {error && <div className="error-banner" role="alert">{error}</div>}
+          <button className="auth-submit" type="submit" disabled={busy}>
+            {busy ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}
+          </button>
+        </form>
+
+        <p className="auth-footnote">
+          Demo accounts are created by the backend seed command. Keep your
+          account credentials private.
+        </p>
+      </section>
+    </main>
+  );
+}
+
+function GameCard({ cards, theme }) {
+  return (
+    <div className="game-card-preview">
+      <CardRow cards={cards} theme={theme} />
+    </div>
+  );
+}
+
+function Lobby({ user, onPlay }) {
   return (
     <main className="lobby">
       <section className="hero-panel">
-        <p className="eyebrow">WELCOME TO THE TABLE</p>
+        <p className="eyebrow">WELCOME, {(user.display_name || user.username).toUpperCase()}</p>
         <h1>Choose your game.</h1>
         <p className="hero-copy">
-          Play a premium table experience with elegant cards, clear controls,
-          and instant results.
+          Your balance is {formatMoney(user.balance_cents)}. Choose a table to
+          begin; wagers and results are managed by the casino server.
         </p>
         <div className="hero-stats">
-          <div><strong>24/7</strong><span>Tables live</span></div>
-          <div><strong>3</strong><span>Card styles</span></div>
-          <div><strong>Instant</strong><span>Game results</span></div>
+          <div><strong>Blackjack</strong><span>Dealer table</span></div>
+          <div><strong>Texas Hold&apos;em</strong><span>Bot table</span></div>
+          <div><strong>3 styles</strong><span>Card themes</span></div>
         </div>
       </section>
 
       <section className="game-grid">
         <article className="game-card featured">
-          <div className="game-card-preview">
-            <CardRow cards={["AH", "AH"]} theme="classic" />
-          </div>
+          <GameCard cards={["AS", "KH"]} theme="classic" />
           <div className="game-card-copy">
-            <span className="tag">FEATURED</span>
-            <h2>Blackjack Poker</h2>
-            <p>
-              Chase the highest-ranked hand in this blackjack-inspired table
-              game. Two aces of hearts are the top hand.
-            </p>
-            <button type="button" onClick={onPlay}>Play now <span>→</span></button>
-          </div>
-        </article>
-
-        <article className="game-card compact">
-          <div className="game-card-preview">
-            <CardRow cards={["AS", "KD"]} theme="modern" />
-          </div>
-          <div className="game-card-copy">
-            <span className="tag muted">CLASSIC</span>
+            <span className="tag">DEALER TABLE</span>
             <h2>Blackjack</h2>
-            <p>Classic blackjack with a refined modern table.</p>
-            <button type="button" disabled>Coming soon</button>
+            <p>
+              Play a server-dealt hand with hit, stand, and double-down actions.
+              Your balance updates when the round settles.
+            </p>
+            <button type="button" onClick={() => onPlay("blackjack")}>
+              Play Blackjack <span>→</span>
+            </button>
           </div>
         </article>
 
         <article className="game-card compact">
-          <div className="game-card-preview">
-            <CardRow cards={["10C", "JH"]} theme="dark" />
-          </div>
+          <GameCard cards={["10C", "JH"]} theme="dark" />
           <div className="game-card-copy">
-            <span className="tag muted">POKER</span>
+            <span className="tag muted">BOT TABLE</span>
             <h2>Texas Hold&apos;em</h2>
-            <p>Community-card poker for every skill level.</p>
-            <button type="button" disabled>Coming soon</button>
+            <p>Join a table with bots, play each betting street, and cash out your chips.</p>
+            <button type="button" onClick={() => onPlay("poker")}>
+              Play Poker <span>→</span>
+            </button>
+          </div>
+        </article>
+
+        <article className="game-card compact">
+          <GameCard cards={["AH", "AH"]} theme="modern" />
+          <div className="game-card-copy">
+            <span className="tag muted">GARDENS VARIANT</span>
+            <h2>Blackjack Poker</h2>
+            <p>Play the Gardens variant, including its special hands, split payouts, and 22+ rule.</p>
+            <button type="button" onClick={() => onPlay("blackjackPoker")}>
+              Play Blackjack Poker <span>→</span>
+            </button>
           </div>
         </article>
       </section>
@@ -152,88 +319,81 @@ function Lobby({ onPlay }) {
   );
 }
 
-function BlackjackPoker() {
-  const [bet, setBet] = useState(50);
-  const [playerCards, setPlayerCards] = useState([]);
-  const [dealerCards, setDealerCards] = useState([]);
-  const [phase, setPhase] = useState("betting");
-  const [message, setMessage] = useState("Choose your wager, then deal.");
+function ThemePicker({ theme, setTheme }) {
+  return (
+    <div className="theme-picker" aria-label="Card theme">
+      {["classic", "modern", "dark"].map((option) => (
+        <button
+          type="button"
+          key={option}
+          className={theme === option ? "active" : ""}
+          onClick={() => setTheme(option)}
+        >
+          {option}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function BlackjackPokerGame({ user, setUser }) {
+  const [round, setRound] = useState(null);
+  const [bet, setBet] = useState(1000);
   const [theme, setTheme] = useState("classic");
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
 
-  const playerScore = useMemo(() => scoreHand(playerCards), [playerCards]);
-  const dealerScore = useMemo(() => scoreHand(dealerCards), [dealerCards]);
+  useEffect(() => {
+    let active = true;
+    getBlackjackPokerRound()
+      .then((response) => {
+        if (active) {
+          setRound(response.round);
+          setUser(response.user);
+        }
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message);
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
 
-  function deal() {
-    const deck = makeDeck();
-    const nextPlayer = [deck.pop(), deck.pop()];
-    const nextDealer = [deck.pop(), deck.pop()];
-    setPlayerCards(nextPlayer);
-    setDealerCards(nextDealer);
-    setPhase("playing");
-    setMessage("Hit or stand?");
-  }
+    return () => { active = false; };
+  }, [setUser]);
 
-  function hit() {
-    const deck = makeDeck();
-    const nextPlayer = [...playerCards, deck.pop()];
-    setPlayerCards(nextPlayer);
-
-    if (scoreHand(nextPlayer) > 21) {
-      setPhase("finished");
-      setMessage("Bust. The dealer wins.");
+  async function runAction(callback) {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await callback();
+      setRound(response.round);
+      setUser(response.user);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
     }
   }
 
-  function stand() {
-    let nextDealer = [...dealerCards];
-    const deck = makeDeck();
-    while (scoreHand(nextDealer) < 17) {
-      nextDealer = [...nextDealer, deck.pop()];
-    }
-    setDealerCards(nextDealer);
-
-    const finalPlayer = scoreHand(playerCards);
-    const finalDealer = scoreHand(nextDealer);
-    setPhase("finished");
-
-    if (finalPlayer > 21) {
-      setMessage("Bust. The dealer wins.");
-    } else if (finalDealer > 21 || finalPlayer > finalDealer) {
-      setMessage(`You win $${bet.toFixed(2)}.`);
-    } else if (finalPlayer === finalDealer) {
-      setMessage("Push. Your wager is returned.");
-    } else {
-      setMessage("The dealer wins this hand.");
-    }
-  }
-
-  function reset() {
-    setPlayerCards([]);
-    setDealerCards([]);
-    setPhase("betting");
-    setMessage("Choose your wager, then deal.");
-  }
+  const active = round?.status === "active";
+  const dealerCards = round
+    ? [...round.dealer_cards, ...(round.dealer_hidden ? ["HIDDEN"] : [])]
+    : [];
+  const activeHand = round?.hands?.find((hand) => hand.active);
 
   return (
     <main className="game-page">
       <div className="game-heading">
         <div>
-          <p className="eyebrow">LIVE TABLE</p>
+          <p className="eyebrow">GARDENS CASINO VARIANT · SERVER-DEALT</p>
           <h1>Blackjack Poker</h1>
-          <p>Get as close to 21 as possible. Two aces of hearts is the top hand.</p>
+          <p>
+            Build the strongest total. Two aces of hearts is the top hand.
+            Balance: {formatMoney(user.balance_cents)}.
+          </p>
         </div>
-        <div className="theme-picker" aria-label="Card theme">
-          {["classic", "modern", "dark"].map((option) => (
-            <button
-              type="button"
-              key={option}
-              className={theme === option ? "active" : ""}
-              onClick={() => setTheme(option)}
-            >
-              {option}
-            </button>
-          ))}
-        </div>
+        <ThemePicker theme={theme} setTheme={setTheme} />
       </div>
 
       <section className="table-shell">
@@ -241,77 +401,139 @@ function BlackjackPoker() {
           <div className="table-label">PLAYER-DEALER</div>
           <div className="hand-area dealer-area">
             <div className="hand-title">
-              <span>Dealer</span>
-              {dealerCards.length > 0 && (
-                <strong>{phase === "playing" ? "?" : dealerScore}</strong>
-              )}
+              <span>Player-dealer</span>
+              {round && <strong>{round.dealer_hidden ? "?" : round.dealer_total}</strong>}
             </div>
-            {dealerCards.length > 0 ? (
-              <CardRow
-                cards={dealerCards}
-                hiddenCount={phase === "playing" ? 1 : 0}
-                theme={theme}
-              />
-            ) : (
-              <div className="empty-hand">Waiting for deal</div>
-            )}
+            {dealerCards.length
+              ? <CardRow cards={dealerCards} theme={theme} />
+              : <div className="empty-hand">Waiting for deal</div>}
           </div>
 
-          <div className="table-message">{message}</div>
+          <div className="table-message" role="status">
+            {busy && !round ? "Loading your table…" : round?.message || "Choose a wager, then deal."}
+          </div>
 
-          <div className="hand-area player-area">
+          <div className="hand-area player-area blackjack-poker-hands">
             <div className="hand-title">
-              <span>Your hand</span>
-              {playerCards.length > 0 && <strong>{playerScore}</strong>}
+              <span>{round?.hands?.length > 1 ? `Hand ${(round.active_hand ?? 0) + 1}` : "Your hand"}</span>
+              {activeHand && <strong>{activeHand.total}</strong>}
             </div>
-            {playerCards.length > 0 ? (
-              <CardRow cards={playerCards} theme={theme} />
-            ) : (
-              <div className="empty-hand">Place a wager to begin</div>
-            )}
+            {round?.hands?.length
+              ? (
+                <div className={`player-hands ${round.hands.length > 1 ? "split-hands" : ""}`}>
+                  {round.hands.map((hand, index) => (
+                    <div className={`player-hand ${hand.active ? "active" : ""}`} key={`hand-${index}`}>
+                      {round.hands.length > 1 && (
+                        <div className="split-hand-label">
+                          Hand {index + 1}
+                          {hand.active && <span>YOUR TURN</span>}
+                          {!active && hand.outcome && <span>{hand.outcome.toUpperCase()}</span>}
+                        </div>
+                      )}
+                      <CardRow cards={hand.cards} theme={theme} />
+                      <div className="split-hand-total">
+                        <span>Total {hand.total}</span>
+                        <span>Wager {formatMoney(hand.bet_cents)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )
+              : <div className="empty-hand">Place a wager to begin</div>}
           </div>
         </div>
 
         <aside className="control-panel">
           <div className="control-heading">
-            <span>YOUR WAGER</span>
-            <strong>${bet.toFixed(2)}</strong>
+            <span>{active ? "TOTAL WAGER" : "YOUR WAGER"}</span>
+            <strong>{formatMoney(round?.bet_cents ?? bet)}</strong>
           </div>
 
-          <div className="bet-grid">
-            {BETS.map((amount) => (
-              <button
-                type="button"
-                key={amount}
-                disabled={phase !== "betting"}
-                className={bet === amount ? "active" : ""}
-                onClick={() => setBet(amount)}
-              >
-                <span>${amount}</span>
-              </button>
-            ))}
-          </div>
+          {!active && (
+            <div className="bet-grid">
+              {[500, 1000, 2500, 5000].map((amount) => (
+                <button
+                  type="button"
+                  key={amount}
+                  disabled={busy || amount > user.balance_cents}
+                  className={bet === amount ? "active" : ""}
+                  onClick={() => setBet(amount)}
+                >
+                  <span>{formatMoney(amount)}</span>
+                </button>
+              ))}
+            </div>
+          )}
 
           <div className="action-grid">
-            {phase === "betting" && (
-              <button className="primary" type="button" onClick={deal}>Deal cards</button>
+            {!round && (
+              <button
+                className="primary"
+                type="button"
+                disabled={busy || bet > user.balance_cents}
+                onClick={() => runAction(() => startBlackjackPokerRound(bet))}
+              >
+                Deal cards
+              </button>
             )}
-            {phase === "playing" && (
+            {active && activeHand && (
               <>
-                <button className="primary" type="button" onClick={hit}>Hit</button>
-                <button type="button" onClick={stand}>Stand</button>
+                <button
+                  className="primary"
+                  type="button"
+                  disabled={busy || !round.can_hit}
+                  onClick={() => runAction(() => actOnBlackjackPokerRound(round.id, "hit"))}
+                >
+                  Hit
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !round.can_stand}
+                  onClick={() => runAction(() => actOnBlackjackPokerRound(round.id, "stand"))}
+                >
+                  Stand
+                </button>
+                {round.can_split && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => runAction(() => actOnBlackjackPokerRound(round.id, "split"))}
+                  >
+                    Split
+                  </button>
+                )}
               </>
             )}
-            {phase === "finished" && (
-              <button className="primary" type="button" onClick={reset}>New hand</button>
+            {round && !active && (
+              <button
+                className="primary"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setRound(null);
+                  setError("");
+                }}
+              >
+                New hand
+              </button>
             )}
           </div>
 
+          {error && <div className="error-banner" role="alert">{error}</div>}
+          {round && !active && (
+            <div className="settlement-card" role="status">
+              <span>Round payout</span>
+              <strong>{formatMoney(round.payout_cents)}</strong>
+              <span className="settlement-result">{round.result}</span>
+            </div>
+          )}
           <div className="rules-card">
-            <strong>Hand rankings</strong>
+            <strong>Gardens hand chart</strong>
             <div><span>1</span><p>Two aces of hearts</p><b>3:1</b></div>
             <div><span>2</span><p>Natural blackjack</p><b>6:5</b></div>
-            <div><span>3</span><p>Totals 21–12</p><b>Even</b></div>
+            <div><span>3</span><p>Totals 21 to 12</p><b>Even</b></div>
+            <div><span>4</span><p>Split blackjack / hearts</p><b>Even</b></div>
+            <p className="rule-note">A 22+ hand loses unless the player-dealer has a three-card 26 (push).</p>
           </div>
         </aside>
       </section>
@@ -319,17 +541,492 @@ function BlackjackPoker() {
   );
 }
 
+function BlackjackGame({ user, setUser }) {
+  const [round, setRound] = useState(null);
+  const [bet, setBet] = useState(1000);
+  const [theme, setTheme] = useState("classic");
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getBlackjackRound()
+      .then((response) => {
+        if (active) {
+          setRound(response.round);
+          setUser(response.user);
+        }
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message);
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+
+    return () => { active = false; };
+  }, [setUser]);
+
+  async function runAction(callback) {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await callback();
+      setRound(response.round);
+      setUser(response.user);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const active = round?.status === "active";
+  const dealerCards = round
+    ? [...round.dealer_cards, ...(round.dealer_hidden ? ["HIDDEN"] : [])]
+    : [];
+
+  return (
+    <main className="game-page">
+      <div className="game-heading">
+        <div>
+          <p className="eyebrow">SERVER-DEALT TABLE</p>
+          <h1>Blackjack</h1>
+          <p>Hit, stand, or double down. Your account balance is {formatMoney(user.balance_cents)}.</p>
+        </div>
+        <ThemePicker theme={theme} setTheme={setTheme} />
+      </div>
+
+      <section className="table-shell">
+        <div className="table-felt">
+          <div className="table-label">DEALER</div>
+          <div className="hand-area dealer-area">
+            <div className="hand-title">
+              <span>Dealer</span>
+              {round && <strong>{round.dealer_hidden ? "?" : round.dealer_total}</strong>}
+            </div>
+            {dealerCards.length > 0
+              ? <CardRow cards={dealerCards} theme={theme} />
+              : <div className="empty-hand">Waiting for deal</div>}
+          </div>
+
+          <div className="table-message" role="status">
+            {busy && !round ? "Loading your table…" : round?.message || "Choose a wager, then deal."}
+          </div>
+
+          <div className="hand-area player-area">
+            <div className="hand-title">
+              <span>Your hand</span>
+              {round && <strong>{round.player_total}</strong>}
+            </div>
+            {round?.player_cards?.length
+              ? <CardRow cards={round.player_cards} theme={theme} />
+              : <div className="empty-hand">Place a wager to begin</div>}
+          </div>
+        </div>
+
+        <aside className="control-panel">
+          <div className="control-heading">
+            <span>{active ? "CURRENT WAGER" : "YOUR WAGER"}</span>
+            <strong>{formatMoney(round?.bet_cents ?? bet)}</strong>
+          </div>
+          {!active && (
+            <div className="bet-grid">
+              {BLACKJACK_BETS.map((amount) => (
+                <button
+                  type="button"
+                  key={amount}
+                  disabled={busy || amount > user.balance_cents}
+                  className={bet === amount ? "active" : ""}
+                  onClick={() => setBet(amount)}
+                >
+                  <span>{formatMoney(amount)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="action-grid">
+            {!round && (
+              <button
+                className="primary"
+                type="button"
+                disabled={busy || bet > user.balance_cents}
+                onClick={() => runAction(() => startBlackjackRound(bet))}
+              >
+                Deal cards
+              </button>
+            )}
+            {active && (
+              <>
+                <button
+                  className="primary"
+                  type="button"
+                  disabled={busy || !round.can_hit}
+                  onClick={() => runAction(() => actOnBlackjackRound(round.id, "hit"))}
+                >
+                  Hit
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !round.can_stand}
+                  onClick={() => runAction(() => actOnBlackjackRound(round.id, "stand"))}
+                >
+                  Stand
+                </button>
+                {round.can_double && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => runAction(() => actOnBlackjackRound(round.id, "double"))}
+                  >
+                    Double
+                  </button>
+                )}
+              </>
+            )}
+            {round && !active && (
+              <button
+                className="primary"
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setRound(null);
+                  setError("");
+                }}
+              >
+                New hand
+              </button>
+            )}
+          </div>
+
+          {error && <div className="error-banner" role="alert">{error}</div>}
+          <div className="rules-card">
+            <strong>Blackjack pays 3:2</strong>
+            <div><span>1</span><p>Dealer stands on 17</p><b>Hit</b></div>
+            <div><span>2</span><p>Same total</p><b>Push</b></div>
+            <div><span>3</span><p>Over 21</p><b>Bust</b></div>
+          </div>
+        </aside>
+      </section>
+    </main>
+  );
+}
+
+function PokerGame({ user, setUser }) {
+  const [table, setTable] = useState(null);
+  const [buyIn, setBuyIn] = useState(10000);
+  const [numBots, setNumBots] = useState(3);
+  const [raiseTo, setRaiseTo] = useState(0);
+  const [theme, setTheme] = useState("modern");
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    getPokerTable()
+      .then((response) => {
+        if (active) {
+          setTable(response.table);
+          setUser(response.user);
+        }
+      })
+      .catch((requestError) => {
+        if (active) setError(requestError.message);
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+
+    return () => { active = false; };
+  }, [setUser]);
+
+  async function runAction(callback) {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await callback();
+      if (response.table !== undefined) setTable(response.table);
+      if (response.user) setUser(response.user);
+      if (response.cashout_cents !== undefined) setTable(null);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const viewer = table?.seats?.[0];
+  const maxRaise = viewer ? viewer.current_bet + viewer.chips : 0;
+  const minimumRaise = table ? table.current_bet + table.big_blind : 0;
+  const hasTable = Boolean(table);
+
+  const effectiveRaiseTo = Math.min(
+    Math.max(raiseTo || minimumRaise, minimumRaise),
+    maxRaise,
+  );
+
+  return (
+    <main className="game-page">
+      <div className="game-heading">
+        <div>
+          <p className="eyebrow">SERVER-MANAGED BOT TABLE</p>
+          <h1>Texas Hold&apos;em</h1>
+          <p>Actions, cards, and chip stacks come from the poker table API.</p>
+        </div>
+        <ThemePicker theme={theme} setTheme={setTheme} />
+      </div>
+
+      {!hasTable ? (
+        <section className="poker-lobby-panel">
+          <div className="poker-intro">
+            <span className="poker-emblem">♠</span>
+            <div>
+              <p className="eyebrow">START A TABLE</p>
+              <h2>Take your seat.</h2>
+              <p>Choose your buy-in and table size. Your buy-in is debited from your account and returned when you cash out.</p>
+            </div>
+          </div>
+          <div className="poker-setup">
+            <label>
+              Buy-in
+              <select value={buyIn} onChange={(event) => setBuyIn(Number(event.target.value))}>
+                {POKER_BUY_INS.map((amount) => (
+                  <option key={amount} value={amount} disabled={amount > user.balance_cents}>
+                    {formatMoney(amount)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Opponents
+              <select value={numBots} onChange={(event) => setNumBots(Number(event.target.value))}>
+                {[1, 2, 3, 4, 5].map((count) => (
+                  <option key={count} value={count}>{count} {count === 1 ? "bot" : "bots"}</option>
+                ))}
+              </select>
+            </label>
+            <button
+              className="auth-submit"
+              type="button"
+              disabled={busy || buyIn > user.balance_cents}
+              onClick={() => runAction(() => startPokerTable(buyIn, numBots))}
+            >
+              {busy ? "Loading table…" : "Join table"}
+            </button>
+          </div>
+          {error && <div className="error-banner" role="alert">{error}</div>}
+        </section>
+      ) : (
+        <section className="poker-table-layout">
+          <div className="poker-table-main">
+            <div className="poker-board">
+              <div className="poker-pot">POT <strong>{formatMoney(table.pot)}</strong></div>
+              <div className="community-cards">
+                {table.community.length
+                  ? <CardRow cards={table.community} theme={theme} size="md" />
+                  : <span className="board-placeholder">Community cards appear here</span>}
+              </div>
+              <span className="poker-stage">{table.status.replace("-", " ")}</span>
+            </div>
+
+            <div className="poker-seats">
+              {table.seats.map((seat) => (
+                <article
+                  className={`poker-seat ${seat.seat_id === table.active_seat && table.status !== "showdown" ? "turn" : ""} ${seat.folded ? "folded" : ""}`}
+                  key={seat.seat_id}
+                >
+                  <div className="seat-heading">
+                    <strong>{seat.name}{seat.seat_id === 0 ? " (You)" : ""}</strong>
+                    <span>{seat.is_bot ? "BOT" : "PLAYER"}</span>
+                  </div>
+                  <p className="seat-stack">Stack {formatMoney(seat.chips)}</p>
+                  {seat.hand.length > 0 && (
+                    <CardRow cards={seat.hand} theme={theme} size="sm" />
+                  )}
+                  {seat.folded && <span className="seat-state">Folded</span>}
+                  {seat.all_in && <span className="seat-state">All in</span>}
+                  {seat.current_bet > 0 && <span className="seat-bet">Bet {formatMoney(seat.current_bet)}</span>}
+                </article>
+              ))}
+            </div>
+
+            {table.winners.length > 0 && (
+              <div className="winner-banner" role="status">
+                {table.winners.map((winner) => `${winner.name} wins ${formatMoney(winner.amount)}`).join(" · ")}
+              </div>
+            )}
+          </div>
+
+          <aside className="control-panel poker-controls">
+            <div className="control-heading">
+              <span>YOUR TABLE STACK</span>
+              <strong>{formatMoney(viewer.chips)}</strong>
+            </div>
+            <div className="poker-info">
+              <div><span>Street</span><strong>{table.status}</strong></div>
+              <div><span>Pot</span><strong>{formatMoney(table.pot)}</strong></div>
+              <div><span>To call</span><strong>{formatMoney(table.to_call)}</strong></div>
+              <div><span>Big blind</span><strong>{formatMoney(table.big_blind)}</strong></div>
+            </div>
+
+            {table.status !== "showdown" && table.active_seat === 0 && (
+              <>
+                <div className="action-grid poker-action-grid">
+                  <button type="button" disabled={busy} onClick={() => runAction(() => actOnPokerTable("fold"))}>Fold</button>
+                  {table.can_check && (
+                    <button className="primary" type="button" disabled={busy} onClick={() => runAction(() => actOnPokerTable("check"))}>Check</button>
+                  )}
+                  {table.can_call && (
+                    <button className="primary" type="button" disabled={busy} onClick={() => runAction(() => actOnPokerTable("call"))}>
+                      Call {formatMoney(table.to_call)}
+                    </button>
+                  )}
+                  {table.can_raise && (
+                    <div className="raise-control">
+                      <label>
+                        Raise to
+                        <input
+                          type="number"
+                          min={minimumRaise}
+                          max={maxRaise}
+                          step={table.big_blind}
+                          value={effectiveRaiseTo}
+                          onChange={(event) => setRaiseTo(Number(event.target.value))}
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        disabled={busy || effectiveRaiseTo <= table.current_bet}
+                        onClick={() => runAction(() => actOnPokerTable("raise", effectiveRaiseTo))}
+                      >
+                        Raise
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <p className="turn-hint">Your turn — choose an action.</p>
+              </>
+            )}
+            {table.status !== "showdown" && table.active_seat !== 0 && (
+              <p className="turn-hint">Waiting for the other players to act.</p>
+            )}
+
+            {table.status === "showdown" && (
+              <div className="action-grid poker-finished-actions">
+                <button
+                  className="primary"
+                  type="button"
+                  disabled={busy || viewer.chips === 0}
+                  onClick={() => runAction(startNextPokerHand)}
+                >
+                  Next hand
+                </button>
+                <button type="button" disabled={busy} onClick={() => runAction(cashOutPokerTable)}>
+                  Cash out
+                </button>
+              </div>
+            )}
+            {error && <div className="error-banner" role="alert">{error}</div>}
+          </aside>
+        </section>
+      )}
+    </main>
+  );
+}
+
 function App() {
+  const [user, setUser] = useState(null);
   const [page, setPage] = useState("lobby");
+  const [authStatus, setAuthStatus] = useState("loading");
+  const [authError, setAuthError] = useState("");
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [reloadBusy, setReloadBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    getCurrentUser()
+      .then((response) => {
+        if (active) {
+          setUser(response.user);
+          setAuthStatus("signed-in");
+        }
+      })
+      .catch((error) => {
+        if (!active) return;
+        if (error.status === 401) {
+          setAuthStatus("signed-out");
+        } else {
+          setAuthError(error.message);
+          setAuthStatus("signed-out");
+        }
+      });
+    return () => { active = false; };
+  }, []);
+
+  const updateUser = useMemo(() => (nextUser) => setUser(nextUser), []);
+
+  async function signOut() {
+    setLogoutBusy(true);
+    setAuthError("");
+    try {
+      await logoutAccount();
+      setUser(null);
+      setPage("lobby");
+      setAuthStatus("signed-out");
+    } catch (error) {
+      setAuthError(error.message);
+    } finally {
+      setLogoutBusy(false);
+    }
+  }
+
+  async function reloadBalance() {
+    setReloadBusy(true);
+    setAuthError("");
+    try {
+      const response = await reloadPlayMoney();
+      setUser(response.user);
+    } catch (error) {
+      setAuthError(error.message);
+    } finally {
+      setReloadBusy(false);
+    }
+  }
+
+  if (authStatus === "loading") {
+    return <main className="auth-page"><p className="loading-label">Connecting to the casino…</p></main>;
+  }
+
+  if (authStatus !== "signed-in" || !user) {
+    return (
+      <AuthScreen
+        initialError={authError}
+        onAuthenticated={(authenticatedUser) => {
+          setUser(authenticatedUser);
+          setAuthError("");
+          setAuthStatus("signed-in");
+        }}
+      />
+    );
+  }
 
   return (
     <div className="app">
-      <Header page={page} setPage={setPage} />
-      {page === "lobby" ? (
-        <Lobby onPlay={() => setPage("game")} />
-      ) : (
-        <BlackjackPoker />
-      )}
+      <Header
+        page={page}
+        setPage={setPage}
+        user={user}
+        onLogout={signOut}
+        onReload={reloadBalance}
+        busy={logoutBusy}
+        reloading={reloadBusy}
+      />
+      {authError && <div className="global-error error-banner" role="alert">{authError}</div>}
+      {page === "lobby" && <Lobby user={user} onPlay={setPage} />}
+      {page === "blackjack" && <BlackjackGame user={user} setUser={updateUser} />}
+      {page === "poker" && <PokerGame user={user} setUser={updateUser} />}
+      {page === "blackjackPoker" && <BlackjackPokerGame user={user} setUser={updateUser} />}
       <footer>
         <span>ROYAL FLUSH CASINO</span>
         <span>Play responsibly · 21+</span>

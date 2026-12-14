@@ -72,6 +72,7 @@ def evaluate_hand(
         total += 10
 
     if ace_hearts_pair:
+        total = 22
         if was_split:
             return HandValue(total, 3, "split_ace_hearts_pair", 1, 1, True)
         return HandValue(total, 1, "ace_hearts_pair", 3, 1, True)

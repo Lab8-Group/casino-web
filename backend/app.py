@@ -22,8 +22,9 @@ from games.poker import PokerTable
 
 
 from games.blackjack import BlackjackTable, _to_card_str
-from games.deck import BLACKJACK, score_black_hand
-from models import GameRound, Transaction, User, db, utcnow
+from games.deck import BLACKJACK, Deck_OfCards, score_black_hand
+from games.blackjack_poker import evaluate_hand, settle_wager
+from models import BlackjackPokerRound, GameRound, Transaction, User, db, utcnow
 
 poker_tables: dict[int, PokerTable] = {}
 BASE_DIR = Path(__file__).resolve().parent
@@ -61,6 +62,8 @@ def create_app(test_config=None):
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("RENDER", "").lower() == "true",
         STARTING_BALANCE_CENTS=100_000,
+        CASH_RELOAD_CENTS=100_000,
+        CASH_RELOAD_LIMIT_CENTS=20_000,
         MIN_BET_CENTS=100,
         MAX_BET_CENTS=50_000,
         ADMIN_USERNAME=os.environ.get("ADMIN_USERNAME", "admin"),
@@ -278,6 +281,140 @@ def serialize_round(game_round, user=None, reveal=False):
     }
 
 
+def serialize_blackjack_poker_round(game_round, user):
+    hands = game_round.player_hands
+    active_hand = (
+        hands[game_round.active_hand]
+        if game_round.status == "active" and game_round.active_hand < len(hands)
+        else None
+    )
+    dealer_cards = (
+        game_round.dealer_cards
+        if not game_round.dealer_hidden
+        else game_round.dealer_cards[:1]
+    )
+    dealer_total = evaluate_hand(dealer_cards).total if dealer_cards else 0
+    serialized_hands = []
+
+    for index, hand in enumerate(hands):
+        cards = hand["cards"]
+        value = evaluate_hand(cards, was_split=hand["was_split"])
+        outcome = hand.get("outcome")
+        serialized_hands.append({
+            "cards": cards,
+            "total": value.total,
+            "was_split": hand["was_split"],
+            "bet_cents": hand["bet_cents"],
+            "outcome": outcome,
+            "active": game_round.status == "active" and index == game_round.active_hand,
+        })
+
+    active_value = (
+        evaluate_hand(active_hand["cards"], was_split=active_hand["was_split"])
+        if active_hand
+        else None
+    )
+    can_split = bool(
+        active_hand
+        and not active_hand["was_split"]
+        and len(hands) == 1
+        and len(active_hand["cards"]) == 2
+        and active_hand["cards"][0][:-1] == active_hand["cards"][1][:-1]
+        and user.balance_cents >= active_hand["bet_cents"]
+    )
+    message = "Choose hit, stand, or split." if game_round.status == "active" else {
+        "win": "You win!",
+        "loss": "Player-dealer wins.",
+        "push": "Push. Your wager is returned.",
+        "mixed": "Your split hands have settled.",
+    }.get(game_round.result, "Hand finished.")
+
+    return {
+        "id": game_round.id,
+        "bet_cents": game_round.bet_cents,
+        "payout_cents": game_round.payout_cents,
+        "status": game_round.status,
+        "result": game_round.result,
+        "hands": serialized_hands,
+        "active_hand": game_round.active_hand,
+        "dealer_cards": dealer_cards,
+        "dealer_hidden": game_round.dealer_hidden,
+        "dealer_total": dealer_total,
+        "can_hit": bool(active_hand and active_value.total < 21),
+        "can_stand": bool(active_hand),
+        "can_split": can_split,
+        "message": message,
+        "created_at": game_round.created_at.isoformat() if game_round.created_at else None,
+        "finished_at": game_round.finished_at.isoformat() if game_round.finished_at else None,
+    }
+
+
+def _draw_blackjack_poker_card(game_round):
+    if not game_round.deck:
+        raise ValueError("The deck is empty.")
+    deck = list(game_round.deck)
+    card = deck.pop()
+    game_round.deck = deck
+    return card
+
+
+def _play_blackjack_poker_dealer(game_round):
+    while evaluate_hand(game_round.dealer_cards).total < 17:
+        game_round.dealer_cards = [
+            *game_round.dealer_cards,
+            _draw_blackjack_poker_card(game_round),
+        ]
+
+
+def _finish_blackjack_poker_round(game_round, user):
+    _play_blackjack_poker_dealer(game_round)
+    game_round.dealer_hidden = False
+    total_payout = 0
+    outcomes = []
+
+    settled_hands = []
+    for hand in game_round.player_hands:
+        hand = dict(hand)
+        settlement = settle_wager(
+            hand["bet_cents"],
+            hand["cards"],
+            game_round.dealer_cards,
+            player_was_split=hand["was_split"],
+        )
+        hand["outcome"] = settlement.outcome
+        settled_hands.append(hand)
+        total_payout += settlement.payout_cents
+        outcomes.append(settlement.outcome)
+
+    game_round.player_hands = settled_hands
+    game_round.payout_cents = total_payout
+    game_round.status = "finished"
+    if all(outcome == "push" for outcome in outcomes):
+        game_round.result = "push"
+    elif all(outcome == "win" for outcome in outcomes):
+        game_round.result = "win"
+    elif all(outcome == "loss" for outcome in outcomes):
+        game_round.result = "loss"
+    else:
+        game_round.result = "mixed"
+
+    game_round.deck = []
+    game_round.finished_at = utcnow()
+    if total_payout:
+        record_transaction(
+            user, total_payout, "payout", f"Blackjack Poker {game_round.result} payout"
+        )
+
+
+def _advance_blackjack_poker_hand(game_round, user):
+    hands = game_round.player_hands
+    while game_round.active_hand < len(hands) and hands[game_round.active_hand]["stood"]:
+        game_round.active_hand += 1
+
+    if game_round.active_hand == len(hands):
+        _finish_blackjack_poker_round(game_round, user)
+
+
 # ---------------------------------------------------------------------------
 # Health and authentication
 # ---------------------------------------------------------------------------
@@ -372,6 +509,36 @@ def me():
 # ---------------------------------------------------------------------------
 # Player data
 # ---------------------------------------------------------------------------
+
+
+@api.post("/player/cash-reload")
+@login_required
+def cash_reload():
+    if current_user.role != "player":
+        return json_error("Only players can reload their play-money balance.", 403)
+
+    with bet_lock:
+        user = db.session.get(User, current_user.id, with_for_update=True)
+        limit = current_app.config["CASH_RELOAD_LIMIT_CENTS"]
+        if user.balance_cents > limit:
+            return json_error(
+                "Cash reload is available only when your balance is $200 or less.",
+                409,
+            )
+        amount = current_app.config["CASH_RELOAD_CENTS"]
+        record_transaction(user, amount, "cash_reload", "Play-money cash reload")
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("Could not reload a player's play-money balance")
+            return json_error("Database error", 500)
+
+        return jsonify(
+            reload_cents=amount,
+            user=user.to_dict(),
+        )
 
 
 @api.get("/player/summary")
@@ -540,6 +707,191 @@ def blackjack_action():
             return json_error("Database error", 500)
 
         return jsonify(round=serialize_round(game_round, user), user=user.to_dict())
+
+
+# ---------------------------------------------------------------------------
+# Gardens Blackjack Poker
+# ---------------------------------------------------------------------------
+
+
+@api.get("/blackjack-poker/active")
+@login_required
+def blackjack_poker_active():
+    if current_user.role != "player":
+        return jsonify(round=None, user=current_user.to_dict())
+
+    game_round = BlackjackPokerRound.query.filter_by(
+        user_id=current_user.id, status="active"
+    ).order_by(BlackjackPokerRound.id.desc()).first()
+    return jsonify(
+        round=(
+            serialize_blackjack_poker_round(game_round, current_user)
+            if game_round else None
+        ),
+        user=current_user.to_dict(),
+    )
+
+
+@api.post("/blackjack-poker/start")
+@login_required
+def blackjack_poker_start():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    bet = parse_bet((request.get_json(silent=True) or {}).get("bet_cents"))
+    if bet is None:
+        low = current_app.config["MIN_BET_CENTS"] // 100
+        high = current_app.config["MAX_BET_CENTS"] // 100
+        return json_error(f"Bet must be between ${low} and ${high}.", 400)
+
+    with bet_lock:
+        user = db.session.get(User, current_user.id, with_for_update=True)
+        if user.balance_cents < bet:
+            return json_error("Not enough balance for that wager.", 400)
+        active = BlackjackPokerRound.query.filter_by(
+            user_id=user.id, status="active"
+        ).first()
+        if active:
+            return json_error("Finish your current Blackjack Poker hand first.", 409)
+
+        # Multiple decks make the published two-aces-of-hearts special hand
+        # possible; a single standard deck cannot contain duplicate cards.
+        deck = Deck_OfCards(num_decks=6)
+        player_cards = []
+        dealer_cards = []
+        for _ in range(2):
+            player_cards.append(deck.draw())
+            dealer_cards.append(deck.draw())
+
+        player_hand = {
+            "cards": player_cards,
+            "was_split": False,
+            "stood": False,
+            "bet_cents": bet,
+            "outcome": None,
+        }
+        game_round = BlackjackPokerRound(
+            user_id=user.id,
+            bet_cents=bet,
+            status="active",
+            player_hands=[player_hand],
+            active_hand=0,
+            dealer_cards=dealer_cards,
+            deck=list(deck.deck),
+            dealer_hidden=True,
+        )
+        db.session.add(game_round)
+        record_transaction(user, -bet, "bet", "Blackjack Poker wager")
+
+        player_value = evaluate_hand(player_cards)
+        if player_value.total == 21 or player_value.ace_hearts_pair:
+            player_hand["stood"] = True
+            game_round.player_hands = [player_hand]
+            _advance_blackjack_poker_hand(game_round, user)
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("Could not start a Blackjack Poker round")
+            return json_error("Database error", 500)
+
+        return jsonify(
+            round=serialize_blackjack_poker_round(game_round, user),
+            user=user.to_dict(),
+        )
+
+
+@api.post("/blackjack-poker/action")
+@login_required
+def blackjack_poker_action():
+    if current_user.role != "player":
+        return json_error("Admins cannot place bets.", 403)
+
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action", "")).lower()
+    if action not in ("hit", "stand", "split"):
+        return json_error("Action must be hit, stand, or split.", 400)
+    try:
+        round_id = int(data.get("round_id"))
+    except (TypeError, ValueError):
+        return json_error("A valid round id is required.")
+
+    with bet_lock:
+        user = db.session.get(User, current_user.id, with_for_update=True)
+        game_round = db.session.get(
+            BlackjackPokerRound, round_id, with_for_update=True
+        )
+        if game_round is None or game_round.user_id != user.id:
+            return json_error("Round not found.", 404)
+        if game_round.status != "active":
+            return json_error("That hand is already finished.", 409)
+
+        hands = [dict(hand, cards=list(hand["cards"])) for hand in game_round.player_hands]
+        if game_round.active_hand >= len(hands):
+            return json_error("No active hand to play.", 409)
+        hand = hands[game_round.active_hand]
+        if hand["stood"]:
+            return json_error("That hand has already stood.", 409)
+
+        try:
+            if action == "split":
+                can_split = (
+                    len(hands) == 1
+                    and not hand["was_split"]
+                    and len(hand["cards"]) == 2
+                    and hand["cards"][0][:-1] == hand["cards"][1][:-1]
+                )
+                if not can_split:
+                    return json_error("You can split only a matching two-card hand.")
+                if user.balance_cents < hand["bet_cents"]:
+                    return json_error("Not enough balance to split.")
+
+                first_card, second_card = hand["cards"]
+                is_ace_split = first_card[:-1] == "A"
+                split_hands = []
+                for card in (first_card, second_card):
+                    split_cards = [card, _draw_blackjack_poker_card(game_round)]
+                    split_value = evaluate_hand(split_cards, was_split=True)
+                    split_hands.append({
+                        "cards": split_cards,
+                        "was_split": True,
+                        "stood": is_ace_split or split_value.total >= 21,
+                        "bet_cents": hand["bet_cents"],
+                        "outcome": None,
+                    })
+                hands = split_hands
+                game_round.bet_cents += hand["bet_cents"]
+                record_transaction(user, -hand["bet_cents"], "bet", "Blackjack Poker split")
+                game_round.active_hand = 0
+
+            elif action == "hit":
+                hand["cards"] = [
+                    *hand["cards"],
+                    _draw_blackjack_poker_card(game_round),
+                ]
+                if evaluate_hand(hand["cards"], was_split=hand["was_split"]).total >= 21:
+                    hand["stood"] = True
+
+            elif action == "stand":
+                hand["stood"] = True
+
+            game_round.player_hands = hands
+            _advance_blackjack_poker_hand(game_round, user)
+        except ValueError as err:
+            return json_error(str(err), 400)
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("Could not update a Blackjack Poker round")
+            return json_error("Database error", 500)
+
+        return jsonify(
+            round=serialize_blackjack_poker_round(game_round, user),
+            user=user.to_dict(),
+        )
 
 
 # ---------------------------------------------------------------------------
