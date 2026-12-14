@@ -1368,6 +1368,73 @@
   text-align: center;
 }
 
+.poker-chat {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+  padding: 14px;
+  border: 1px solid rgba(220, 190, 138, 0.16);
+  border-radius: 10px;
+  background: rgba(3, 19, 15, 0.52);
+}
+
+.poker-chat h3 {
+  margin: 0;
+  color: #d9bc83;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.poker-chat-messages {
+  max-height: 190px;
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.poker-chat-message {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  color: #d7e0da;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.poker-chat-message strong {
+  color: #91a89e;
+  font-size: 10px;
+}
+
+.poker-chat-empty {
+  margin: 0;
+  color: #91a89e;
+  font-size: 12px;
+}
+
+.poker-chat-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.poker-chat-form input {
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 1px solid rgba(210, 173, 109, 0.25);
+  border-radius: 8px;
+  background: #071b17;
+  color: #f3ead8;
+  font: inherit;
+}
+
+.poker-chat-form button {
+  min-width: 58px;
+}
+
 .poker-controls {
   padding: 24px;
 }

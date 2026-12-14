@@ -101,6 +101,10 @@ export function joinHumanPokerTable(roomCode) {
   });
 }
 
+export function sendPokerChatMessage(message) {
+  return post("/poker/chat", { message });
+}
+
 export function actOnPokerTable(action, amountCents = 0) {
   return post("/poker/action", {
     action,

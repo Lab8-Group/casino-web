@@ -20,6 +20,7 @@ class HumanPokerApiTests(unittest.TestCase):
         self.host = self.app.test_client()
         self.guest = self.app.test_client()
         self.third_player = self.app.test_client()
+        self.outsider = self.app.test_client()
 
         host_signup = self.host.post("/api/auth/signup", json={
             "username": "pokerhost",
@@ -36,9 +37,15 @@ class HumanPokerApiTests(unittest.TestCase):
             "password": "PokerThird123",
             "display_name": "Poker Third",
         })
+        outsider_signup = self.outsider.post("/api/auth/signup", json={
+            "username": "pokeroutside",
+            "password": "PokerOutside123",
+            "display_name": "Poker Outside",
+        })
         self.assertEqual(host_signup.status_code, 201)
         self.assertEqual(guest_signup.status_code, 201)
         self.assertEqual(third_player_signup.status_code, 201)
+        self.assertEqual(outsider_signup.status_code, 201)
 
     def tearDown(self):
         backend.poker_tables.clear()
@@ -85,6 +92,32 @@ class HumanPokerApiTests(unittest.TestCase):
         self.assertEqual(host_seat["name"], "Poker Host")
         self.assertEqual(guest_seat["name"], "Poker Guest")
         self.assertEqual(third_seat["name"], "Poker Third")
+
+    def test_chat_is_shared_with_room_and_only_available_to_seated_players(self):
+        created = self.host.post("/api/poker/human/create", json={
+            "buy_in_cents": 10000,
+            "max_players": 2,
+        }).get_json()
+        room_code = created["room_code"]
+        joined = self.guest.post("/api/poker/human/join", json={
+            "room_code": room_code,
+        })
+        self.assertEqual(joined.status_code, 200)
+
+        send_response = self.guest.post("/api/poker/chat", json={"message": "Good luck!"})
+        self.assertEqual(send_response.status_code, 200, send_response.get_json())
+        messages = self.host.get("/api/poker/state").get_json()["table"]["chat_messages"]
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0]["sender"], "Poker Guest")
+        self.assertEqual(messages[0]["message"], "Good luck!")
+
+        outsider_response = self.outsider.post("/api/poker/chat", json={"message": "Hello"})
+        self.assertEqual(outsider_response.status_code, 404)
+
+        empty_response = self.guest.post("/api/poker/chat", json={"message": "   "})
+        long_response = self.guest.post("/api/poker/chat", json={"message": "x" * 301})
+        self.assertEqual(empty_response.status_code, 400)
+        self.assertEqual(long_response.status_code, 400)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ class PokerTable:
         self.status = "idle"
         self.pot = 0
         self.seats = []
+        self.chat_messages = []
         self.dealer_idx = 0
         self.active_seat = 0
         self.winners = []
@@ -347,4 +348,5 @@ class PokerTable:
             "can_raise": is_viewer_turn and viewer is not None and (viewer["current_bet"] + viewer["chips"]) > self.bet,
             "seats": serialized_seats,
             "winners": self.winners,
+            "chat_messages": list(self.chat_messages),
         }

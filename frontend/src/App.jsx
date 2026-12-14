@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import PlayingCard from "./Card";
 import {
   actOnBlackjackRound,
@@ -20,6 +20,7 @@ import {
   joinHumanPokerTable,
   startNextPokerHand,
   startPokerTable,
+  sendPokerChatMessage,
 } from "./api/casinoApi";
 import "./App.css";
 
@@ -884,6 +885,7 @@ function PokerGame({ user, setUser }) {
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [lobbies, setLobbies] = useState([]);
   const [roomCode, setRoomCode] = useState("");
+  const [chatError, setChatError] = useState("");
   const [raiseTo, setRaiseTo] = useState(0);
   const [theme, setTheme] = useState("modern");
   const [busy, setBusy] = useState(true);
@@ -927,6 +929,21 @@ function PokerGame({ user, setUser }) {
       if (response.cashout_cents !== undefined) setTable(null);
     } catch (requestError) {
       setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendChatMessage(message) {
+    setBusy(true);
+    setChatError("");
+    try {
+      const response = await sendPokerChatMessage(message);
+      setTable(response.table);
+      return true;
+    } catch (requestError) {
+      setChatError(requestError.message);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1092,6 +1109,12 @@ function PokerGame({ user, setUser }) {
               </div>
             ))}
           </div>
+          <PokerChat
+            messages={table.chat_messages || []}
+            busy={busy}
+            error={chatError}
+            onSend={sendChatMessage}
+          />
           <button
             type="button"
             className="auth-submit"
@@ -1140,6 +1163,14 @@ function PokerGame({ user, setUser }) {
               <div className="winner-banner" role="status">
                 {table.winners.map((winner) => `${winner.name} wins ${formatMoney(winner.amount)}`).join(" · ")}
               </div>
+            )}
+            {table.human_mode && (
+              <PokerChat
+                messages={table.chat_messages || []}
+                busy={busy}
+                error={chatError}
+                onSend={sendChatMessage}
+              />
             )}
           </div>
 
@@ -1217,6 +1248,56 @@ function PokerGame({ user, setUser }) {
         </section>
       )}
     </main>
+  );
+}
+
+function PokerChat({ messages, busy, error, onSend }) {
+  const [draft, setDraft] = useState("");
+  const messagesEndRef = useRef(null);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  async function submit(event) {
+    event.preventDefault();
+    const message = draft.trim();
+    if (!message || busy) return;
+    if (await onSend(message)) setDraft("");
+  }
+
+  return (
+    <section className="poker-chat" aria-label="Poker table chat">
+      <h3>Table chat</h3>
+      <div className="poker-chat-messages" aria-live="polite">
+        {messages.length === 0 ? (
+          <p className="poker-chat-empty">No messages yet. Say hello!</p>
+        ) : (
+          messages.map((entry, index) => (
+            <p className="poker-chat-message" key={`${entry.created_at}-${index}`}>
+              <strong>{entry.sender}</strong>
+              <span>{entry.message}</span>
+            </p>
+          ))
+        )}
+        <div ref={messagesEndRef} />
+      </div>
+      <form className="poker-chat-form" onSubmit={submit}>
+        <label className="visually-hidden" htmlFor="poker-chat-message">
+          Write a table chat message
+        </label>
+        <input
+          id="poker-chat-message"
+          value={draft}
+          maxLength={300}
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder="Write a message…"
+          autoComplete="off"
+        />
+        <button type="submit" disabled={busy || !draft.trim()}>Send</button>
+      </form>
+      {error && <div className="error-banner" role="alert">{error}</div>}
+    </section>
   );
 }
 

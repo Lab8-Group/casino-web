@@ -966,6 +966,49 @@ def poker_state():
         )
 
 
+@api.post("/poker/chat")
+@login_required
+def poker_chat():
+    if current_user.role != "player":
+        return json_error("Only players can use poker chat.", 403)
+
+    data = request.get_json(silent=True) or {}
+    message = data.get("message")
+    if not isinstance(message, str):
+        return json_error("Chat message must be text.", 400)
+    message = message.strip()
+    if not message:
+        return json_error("Chat message cannot be empty.", 400)
+    if len(message) > 300:
+        return json_error("Chat messages must be 300 characters or fewer.", 400)
+
+    with bet_lock:
+        table = poker_tables.get(current_user.id)
+        if table is None or not table.human_mode:
+            return json_error("You are not seated at a regular-player table.", 404)
+        if not any(
+            seat["user_id"] == current_user.id and not seat["is_bot"]
+            for seat in table.seats
+        ):
+            return json_error("You are not seated at this table.", 403)
+
+        table.chat_messages.append({
+            "sender": current_user.display_name,
+            "message": message,
+            "created_at": utcnow().isoformat(),
+        })
+        del table.chat_messages[:-100]
+        viewer_seat_id = next(
+            seat["seat_id"]
+            for seat in table.seats
+            if seat["user_id"] == current_user.id and not seat["is_bot"]
+        )
+        return jsonify(
+            table=table.to_dict(viewer_seat_id=viewer_seat_id),
+            user=current_user.to_dict(),
+        )
+
+
 @api.get("/poker/lobbies")
 @login_required
 def poker_lobbies():
