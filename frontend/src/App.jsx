@@ -1307,11 +1307,23 @@ function PokerGame({ user, setUser }) {
                     <strong>{seat.name}{seat.is_viewer ? " (You)" : ""}</strong>
                     <span>{seat.is_bot ? "BOT" : "PLAYER"}</span>
                   </div>
+                  {/* On the player's seat card */}
                   {seat.is_viewer && table.viewer_hand && (
                    <p className="seat-hand-rank">
                      <strong>{table.viewer_hand.label}</strong>
+                     {table.viewer_hand.win_chance != null && ` · ${table.viewer_hand.win_chance}% win`}
                    </p>
                   )}
+
+                  {/* In the right-hand .poker-info sidebar */}
+                  <div>
+                    <span>Your hand</span>
+                   <strong>
+                     {table.viewer_hand
+                       ? `${table.viewer_hand.label} (${table.viewer_hand.win_chance}%)`
+                       : "—"}
+                   </strong>
+                  </div>
                   <p className="seat-stack">Stack {formatMoney(seat.chips)}</p>
                   {seat.hand.length > 0 && (
                     <CardRow cards={seat.hand} theme={theme} size="sm" />
