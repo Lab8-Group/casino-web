@@ -883,6 +883,7 @@ function PokerGame({ user, setUser }) {
   const [opponentMode, setOpponentMode] = useState("computer");
   const [maxPlayers, setMaxPlayers] = useState(4);
   const [lobbies, setLobbies] = useState([]);
+  const [roomCode, setRoomCode] = useState("");
   const [raiseTo, setRaiseTo] = useState(0);
   const [theme, setTheme] = useState("modern");
   const [busy, setBusy] = useState(true);
@@ -1024,6 +1025,30 @@ function PokerGame({ user, setUser }) {
           {opponentMode === "human" && (
             <div className="poker-lobbies">
               <h3>Open tables for regular players</h3>
+              <form
+                className="poker-code-entry"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  runAction(() => joinHumanPokerTable(roomCode.trim()));
+                }}
+              >
+                <label className="visually-hidden" htmlFor="poker-room-code">
+                  Enter room code
+                </label>
+                <input
+                  id="poker-room-code"
+                  className="poker-code-input"
+                  type="text"
+                  value={roomCode}
+                  onChange={(event) => setRoomCode(event.target.value.toUpperCase())}
+                  placeholder="Enter room code"
+                  maxLength={6}
+                  autoComplete="off"
+                />
+                <button type="submit" disabled={busy || !roomCode.trim()}>
+                  Join by code
+                </button>
+              </form>
               {lobbies.length === 0 ? (
                 <p>No open tables. Create one to get a room code.</p>
               ) : (
