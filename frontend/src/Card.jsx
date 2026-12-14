@@ -1,5 +1,7 @@
 import "./PlayingCard.css";
 
+const CARD_THEMES = new Set(["classic", "modern", "dark"]);
+
 const SUIT_META = {
   S: { symbol: "♠", color: "black", label: "Spades" },
   spades: { symbol: "♠", color: "black", label: "Spades" },
@@ -43,13 +45,20 @@ function normalizeCard(card) {
   };
 }
 
-export default function PlayingCard({ card, size = "md" }) {
+export default function PlayingCard({
+  card,
+  size = "md",
+  theme = "classic",
+  image,
+  imageAlt = "",
+}) {
   const parsed = normalizeCard(card);
+  const selectedTheme = CARD_THEMES.has(theme) ? theme : "classic";
 
   if (parsed.hidden) {
     return (
       <div
-        className={`casino-card casino-card--${size} casino-card--back`}
+        className={`casino-card casino-card--${size} casino-card--${selectedTheme} casino-card--back`}
         aria-label="Face-down card"
       >
         <div className="casino-card__back-pattern" />
@@ -59,7 +68,7 @@ export default function PlayingCard({ card, size = "md" }) {
 
   return (
     <div
-      className={`casino-card casino-card--${size} casino-card--${parsed.color}`}
+      className={`casino-card casino-card--${size} casino-card--${selectedTheme} casino-card--${parsed.color}`}
       aria-label={parsed.label}
     >
       <div className="casino-card__corner casino-card__corner--top">
@@ -67,7 +76,17 @@ export default function PlayingCard({ card, size = "md" }) {
         <span className="casino-card__suit-sm">{parsed.symbol}</span>
       </div>
 
-      <div className="casino-card__center">{parsed.symbol}</div>
+      <div className="casino-card__center">
+        {image ? (
+          <img
+            className="casino-card__image"
+            src={image}
+            alt={imageAlt}
+          />
+        ) : (
+          <span aria-hidden="true">{parsed.symbol}</span>
+        )}
+      </div>
 
       <div className="casino-card__corner casino-card__corner--bottom">
         <span className="casino-card__rank">{parsed.rank}</span>
