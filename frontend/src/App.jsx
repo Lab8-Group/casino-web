@@ -339,9 +339,9 @@ function Lobby({ user, onPlay }) {
         <article className="game-card compact">
           <GameCard cards={["AH", "AH"]} theme="modern" />
           <div className="game-card-copy">
-            <span className="tag muted">GARDENS VARIANT</span>
+            <span className="tag muted">GAME VARIANT</span>
             <h2>Blackjack Poker</h2>
-            <p>Play the Gardens variant, including its special hands, split payouts, and 22+ rule.</p>
+            <p>Play the variant, including its special hands, split payouts, and 22+ rule.</p>
             <button type="button" onClick={() => onPlay("blackjackPoker")}>
               Play Blackjack Poker <span>→</span>
             </button>
@@ -434,7 +434,7 @@ function RulesPage({ onPlay }) {
           <div className="rules-section-heading">
             <span className="rules-index">03</span>
             <div>
-              <p className="eyebrow">GARDENS CASINO VARIANT</p>
+              <p className="eyebrow">ROYAL FLUSH CASINO </p>
               <h2>Blackjack Poker</h2>
             </div>
             <button type="button" onClick={() => onPlay("blackjackPoker")}>Play Blackjack Poker →</button>
@@ -461,7 +461,7 @@ function RulesPage({ onPlay }) {
           </div>
         </section>
       </div>
-      <p className="rules-disclaimer">Rules summarize this app&apos;s current implementation and the Gardens Casino published hand chart. Play responsibly.</p>
+      <p className="rules-disclaimer">Rules summarize this app&apos;s current implementation and the Royal Flush Casino published hand chart. Play responsibly.</p>
     </main>
   );
 }
@@ -533,7 +533,7 @@ function BlackjackPokerGame({ user, setUser }) {
     <main className="game-page">
       <div className="game-heading">
         <div>
-          <p className="eyebrow">GARDENS CASINO VARIANT · SERVER-DEALT</p>
+          <p className="eyebrow">ROYAL FLUSH CASINO · SERVER-DEALT</p>
           <h1>Blackjack Poker</h1>
           <p>
             Build the strongest total. Two aces of hearts is the top hand.
@@ -674,7 +674,7 @@ function BlackjackPokerGame({ user, setUser }) {
             </div>
           )}
           <div className="rules-card">
-            <strong>Gardens hand chart</strong>
+            <strong>Game hand chart</strong>
             <div><span>1</span><p>Two aces of hearts</p><b>3:1</b></div>
             <div><span>2</span><p>Natural blackjack</p><b>6:5</b></div>
             <div><span>3</span><p>Totals 21 to 12</p><b>Even</b></div>
