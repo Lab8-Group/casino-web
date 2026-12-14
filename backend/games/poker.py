@@ -7,12 +7,27 @@ STAGES = ("preflop", "flop", "turn", "river", "showdown")
 
 
 class PokerTable:
-    def __init__(self, small_blind=50, big_blind=100, bot_policy=mixed_table_bot_policy):
+    def __init__(
+        self,
+        small_blind=50,
+        big_blind=100,
+        bot_policy=mixed_table_bot_policy,
+        human_mode=False,
+        room_code=None,
+        max_players=6,
+        buy_in_cents=0,
+        host_user_id=None,
+    ):
         self.deck = Deck_OfCards(num_decks=1)
         self.community = []
         self.bet = 0
         self.small_blind = small_blind
         self.big_blind = big_blind
+        self.human_mode = human_mode
+        self.room_code = room_code
+        self.max_players = max_players
+        self.buy_in_cents = buy_in_cents
+        self.host_user_id = host_user_id
         self.status = "idle"
         self.pot = 0
         self.seats = []
@@ -21,9 +36,10 @@ class PokerTable:
         self.winners = []
         self.bot_policy = mixed_table_bot_policy
 
-    def _make_seat(self, seat_id, name="Blank", chips=0, is_bot=False):
+    def _make_seat(self, seat_id, name="Blank", chips=0, is_bot=False, user_id=None):
         return {
             "seat_id": seat_id,
+            "user_id": user_id,
             "name": name,
             "is_bot": is_bot,
             "chips": chips,
@@ -34,9 +50,15 @@ class PokerTable:
             "all_in": False,
         }
 
-    def add_seat(self, name, chips, is_bot=False):
+    def add_seat(self, name, chips, is_bot=False, user_id=None):
         seat_id = len(self.seats)
-        seat = self._make_seat(seat_id=seat_id, name=name, chips=chips, is_bot=is_bot)
+        seat = self._make_seat(
+            seat_id=seat_id,
+            name=name,
+            chips=chips,
+            is_bot=is_bot,
+            user_id=user_id,
+        )
         self.seats.append(seat)
         return seat
 
@@ -216,7 +238,7 @@ class PokerTable:
         self._run_bot_turns()
 
     def _run_bot_turns(self):
-        
+
         while self.status not in ("idle", "showdown"):
             seat = self.seats[self.active_seat]
             if not seat["is_bot"] or seat["folded"] or seat["all_in"]:
@@ -292,6 +314,7 @@ class PokerTable:
             )
             serialized_seats.append({
                 "seat_id": s["seat_id"],
+                "is_viewer": s["seat_id"] == viewer_seat_id,
                 "name": s["name"],
                 "is_bot": s["is_bot"],
                 "chips": s["chips"],
@@ -306,6 +329,10 @@ class PokerTable:
         to_call = max(0, self.bet - viewer["current_bet"]) if viewer else 0
 
         return {
+            "room_code": self.room_code,
+            "human_mode": self.human_mode,
+            "waiting": self.human_mode and self.status == "idle",
+            "max_players": self.max_players,
             "status": self.status,
             "community": list(self.community),
             "pot": self.pot,

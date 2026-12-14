@@ -8,6 +8,7 @@ import {
   getBlackjackRound,
   getBlackjackPokerRound,
   getCurrentUser,
+  getPokerLobbies,
   getPokerTable,
   loginAccount,
   logoutAccount,
@@ -15,6 +16,8 @@ import {
   signupAccount,
   startBlackjackRound,
   startBlackjackPokerRound,
+  createHumanPokerTable,
+  joinHumanPokerTable,
   startNextPokerHand,
   startPokerTable,
 } from "./api/casinoApi";
@@ -302,7 +305,7 @@ function Lobby({ user, onPlay }) {
         </p>
         <div className="hero-stats">
           <div><strong>Blackjack</strong><span>Dealer table</span></div>
-          <div><strong>Texas Hold&apos;em</strong><span>Bot table</span></div>
+          <div><strong>Texas Hold&apos;em</strong><span>Server-based table</span></div>
           <div><strong>3 styles</strong><span>Card themes</span></div>
         </div>
       </section>
@@ -326,9 +329,9 @@ function Lobby({ user, onPlay }) {
         <article className="game-card compact">
           <GameCard cards={["10C", "JH"]} theme="dark" />
           <div className="game-card-copy">
-            <span className="tag muted">BOT TABLE</span>
+            <span className="tag muted">SERVER-BASED TABLE</span>
             <h2>Texas Hold&apos;em</h2>
-            <p>Join a table with bots, play each betting street, and cash out your chips.</p>
+            <p>Join a table, play each betting street, and cash out your chips.</p>
             <button type="button" onClick={() => onPlay("poker")}>
               Play Poker <span>→</span>
             </button>
@@ -409,7 +412,7 @@ function RulesPage({ onPlay }) {
               <p>Make the best five-card poker hand using any combination of your two private cards and the five community cards. The best hand wins the pot; if hands tie, the pot is split.</p>
               <h3>Betting rounds</h3>
               <p>Each hand moves through pre-flop, flop (three community cards), turn (fourth card), and river (fifth card). On your turn you may <b>Fold</b>, <b>Check</b> when no bet is due, <b>Call</b> a bet, or <b>Raise</b>. Players who remain see a showdown.</p>
-              <p>The table posts small and big blinds before dealing. Opponents are computer-controlled players.</p>
+              <p>The table posts small and big blinds before dealing. Opponents are computer-controlled players or other server players.</p>
             </article>
             <article className="rules-payout">
               <h3>Hand rankings</h3>
@@ -877,6 +880,9 @@ function PokerGame({ user, setUser }) {
   const [table, setTable] = useState(null);
   const [buyIn, setBuyIn] = useState(10000);
   const [numBots, setNumBots] = useState(3);
+  const [opponentMode, setOpponentMode] = useState("computer");
+  const [maxPlayers, setMaxPlayers] = useState(4);
+  const [lobbies, setLobbies] = useState([]);
   const [raiseTo, setRaiseTo] = useState(0);
   const [theme, setTheme] = useState("modern");
   const [busy, setBusy] = useState(true);
@@ -884,21 +890,30 @@ function PokerGame({ user, setUser }) {
 
   useEffect(() => {
     let active = true;
-    getPokerTable()
-      .then((response) => {
-        if (active) {
-          setTable(response.table);
-          setUser(response.user);
-        }
-      })
-      .catch((requestError) => {
+    async function refresh() {
+      try {
+        const [tableResponse, lobbyResponse] = await Promise.all([
+          getPokerTable(),
+          getPokerLobbies(),
+        ]);
+        if (!active) return;
+        setTable(tableResponse.table);
+        setUser(tableResponse.user);
+        setLobbies(lobbyResponse.lobbies);
+        setError("");
+      } catch (requestError) {
         if (active) setError(requestError.message);
-      })
-      .finally(() => {
+      } finally {
         if (active) setBusy(false);
-      });
+      }
+    }
 
-    return () => { active = false; };
+    refresh();
+    const interval = window.setInterval(refresh, 2000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
   }, [setUser]);
 
   async function runAction(callback) {
@@ -916,7 +931,8 @@ function PokerGame({ user, setUser }) {
     }
   }
 
-  const viewer = table?.seats?.[0];
+  const viewer = table?.seats?.find((seat) => seat.is_viewer) || table?.seats?.[0];
+  const viewerSeatId = viewer?.seat_id ?? 0;
   const maxRaise = viewer ? viewer.current_bet + viewer.chips : 0;
   const minimumRaise = table ? table.current_bet + table.big_blind : 0;
   const hasTable = Boolean(table);
@@ -930,9 +946,9 @@ function PokerGame({ user, setUser }) {
     <main className="game-page">
       <div className="game-heading">
         <div>
-          <p className="eyebrow">SERVER-MANAGED BOT TABLE</p>
+          <p className="eyebrow">{opponentMode === "human" || table?.human_mode ? "REGULAR-PLAYER OR SERVER-MANAGED TABLE" : "SERVER-MANAGED TABLE"}</p>
           <h1>Texas Hold&apos;em</h1>
-          <p>Actions, cards, and chip stacks come from the poker table API.</p>
+          <p>Actions, cards, and chip stacks come from the poker table.</p>
         </div>
         <ThemePicker theme={theme} setTheme={setTheme} />
       </div>
@@ -943,11 +959,18 @@ function PokerGame({ user, setUser }) {
             <span className="poker-emblem">♠</span>
             <div>
               <p className="eyebrow">START A TABLE</p>
-              <h2>Take your seat.</h2>
-              <p>Choose your buy-in and table size. Your buy-in is debited from your account and returned when you cash out.</p>
+              <h2>Choose your table.</h2>
+              <p>Play against computer opponents or other server players. Your buy-in is debited from your account and returned when you cash out.</p>
             </div>
           </div>
           <div className="poker-setup">
+              <label>
+                Opponent mode
+                <select value={opponentMode} onChange={(event) => setOpponentMode(event.target.value)}>
+                  <option value="computer">Computer players</option>
+                  <option value="human">Regular players</option>
+                </select>
+              </label>
             <label>
               Buy-in
               <select value={buyIn} onChange={(event) => setBuyIn(Number(event.target.value))}>
@@ -958,23 +981,100 @@ function PokerGame({ user, setUser }) {
                 ))}
               </select>
             </label>
-            <label>
-              Opponents
-              <select value={numBots} onChange={(event) => setNumBots(Number(event.target.value))}>
-                {[1, 2, 3, 4, 5].map((count) => (
-                  <option key={count} value={count}>{count} {count === 1 ? "bot" : "bots"}</option>
-                ))}
-              </select>
-            </label>
-            <button
-              className="auth-submit"
-              type="button"
-              disabled={busy || buyIn > user.balance_cents}
-              onClick={() => runAction(() => startPokerTable(buyIn, numBots))}
-            >
-              {busy ? "Loading table…" : "Join table"}
-            </button>
+            {opponentMode === "computer" ? (
+              <>
+                <label>
+                  Opponents
+                  <select value={numBots} onChange={(event) => setNumBots(Number(event.target.value))}>
+                    {[1, 2, 3, 4, 5].map((count) => (
+                      <option key={count} value={count}>{count} {count === 1 ? "bot" : "bots"}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="auth-submit"
+                  type="button"
+                  disabled={busy || buyIn > user.balance_cents}
+                  onClick={() => runAction(() => startPokerTable(buyIn, numBots))}
+                >
+                  {busy ? "Loading table…" : "Join table"}
+                </button>
+              </>
+            ) : (
+              <>
+                <label>
+                  Table size
+                  <select value={maxPlayers} onChange={(event) => setMaxPlayers(Number(event.target.value))}>
+                    {[2, 3, 4, 5, 6].map((count) => (
+                      <option key={count} value={count}>{count} players</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="auth-submit"
+                  type="button"
+                  disabled={busy || buyIn > user.balance_cents}
+                  onClick={() => runAction(() => createHumanPokerTable(buyIn, maxPlayers))}
+                >
+                  {busy ? "Creating table…" : "Create table"}
+                </button>
+              </>
+            )}
           </div>
+          {opponentMode === "human" && (
+            <div className="poker-lobbies">
+              <h3>Open tables for regular players</h3>
+              {lobbies.length === 0 ? (
+                <p>No open tables. Create one to get a room code.</p>
+              ) : (
+                lobbies.map((lobby) => (
+                  <div className="poker-lobby-row" key={lobby.room_code}>
+                    <span>
+                      <strong>{lobby.room_code}</strong>
+                      <small>{lobby.host_name} · {lobby.player_count}/{lobby.max_players} · {formatMoney(lobby.buy_in_cents)} buy-in</small>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy || lobby.buy_in_cents > user.balance_cents}
+                      onClick={() => runAction(() => joinHumanPokerTable(lobby.room_code))}
+                    >
+                      Join
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+          {error && <div className="error-banner" role="alert">{error}</div>}
+        </section>
+      ) : table.waiting ? (
+        <section className="poker-lobby-panel">
+          <div className="poker-intro">
+            <span className="poker-emblem">♠</span>
+            <div>
+              <p className="eyebrow">REGULAR-PLAYER TABLE</p>
+              <h2>Waiting for players.</h2>
+              <p>Share room code <strong>{table.room_code}</strong>. The hand starts when all {table.max_players} seats are filled.</p>
+            </div>
+          </div>
+          <div className="poker-lobbies">
+            {table.seats.map((seat) => (
+              <div className="poker-lobby-row" key={seat.seat_id}>
+                <span>
+                  <strong>{seat.name}</strong>
+                  <small>{seat.is_viewer ? "Your seat" : "Player"} · {formatMoney(seat.chips)} stack</small>
+                </span>
+              </div>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="auth-submit"
+            disabled={busy}
+            onClick={() => runAction(cashOutPokerTable)}
+          >
+            Leave and cash out
+          </button>
           {error && <div className="error-banner" role="alert">{error}</div>}
         </section>
       ) : (
@@ -997,7 +1097,7 @@ function PokerGame({ user, setUser }) {
                   key={seat.seat_id}
                 >
                   <div className="seat-heading">
-                    <strong>{seat.name}{seat.seat_id === 0 ? " (You)" : ""}</strong>
+                    <strong>{seat.name}{seat.is_viewer ? " (You)" : ""}</strong>
                     <span>{seat.is_bot ? "BOT" : "PLAYER"}</span>
                   </div>
                   <p className="seat-stack">Stack {formatMoney(seat.chips)}</p>
@@ -1030,7 +1130,7 @@ function PokerGame({ user, setUser }) {
               <div><span>Big blind</span><strong>{formatMoney(table.big_blind)}</strong></div>
             </div>
 
-            {table.status !== "showdown" && table.active_seat === 0 && (
+            {table.status !== "showdown" && table.active_seat === viewerSeatId && (
               <>
                 <div className="action-grid poker-action-grid">
                   <button type="button" disabled={busy} onClick={() => runAction(() => actOnPokerTable("fold"))}>Fold</button>
@@ -1068,7 +1168,7 @@ function PokerGame({ user, setUser }) {
                 <p className="turn-hint">Your turn — choose an action.</p>
               </>
             )}
-            {table.status !== "showdown" && table.active_seat !== 0 && (
+            {table.status !== "showdown" && table.active_seat !== viewerSeatId && (
               <p className="turn-hint">Waiting for the other players to act.</p>
             )}
 

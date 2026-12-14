@@ -1126,17 +1126,67 @@
 }
 
 .poker-setup {
-  grid-template-columns: 1fr 1fr auto;
+  grid-template-columns: minmax(140px, 1.2fr) minmax(100px, 0.8fr) minmax(100px, 0.8fr) minmax(130px, auto);
+  gap: 10px;
   align-items: end;
 }
 
 .poker-setup select {
   appearance: auto;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 8px;
+  font-size: 12px;
 }
 
 .poker-setup .auth-submit {
-  min-width: 160px;
-  padding: 0 20px;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 12px;
+}
+
+.poker-lobbies {
+  margin-top: 24px;
+  display: grid;
+  gap: 8px;
+}
+
+.poker-lobbies h3 {
+  margin: 0 0 4px;
+  color: #c6a970;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.poker-lobby-row {
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border: 1px solid rgba(210, 173, 109, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.poker-lobby-row span {
+  display: grid;
+  gap: 3px;
+}
+
+.poker-lobby-row strong {
+  color: #d9bc83;
+  letter-spacing: 0.12em;
+}
+
+.poker-lobby-row small {
+  color: #81978e;
+}
+
+.poker-lobby-row button {
+  min-width: 80px;
 }
 
 .poker-lobby-panel > .error-banner {
@@ -1430,6 +1480,10 @@ footer {
   .bet-grid,
   .action-grid {
     margin: 0;
+  }
+
+  .poker-setup {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

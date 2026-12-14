@@ -77,10 +77,27 @@ export function getPokerTable() {
   return request("/poker/state");
 }
 
+export function getPokerLobbies() {
+  return request("/poker/lobbies");
+}
+
 export function startPokerTable(buyInCents, numBots) {
   return post("/poker/start", {
     buy_in_cents: buyInCents,
     num_bots: numBots,
+  });
+}
+
+export function createHumanPokerTable(buyInCents, maxPlayers) {
+  return post("/poker/human/create", {
+    buy_in_cents: buyInCents,
+    max_players: maxPlayers,
+  });
+}
+
+export function joinHumanPokerTable(roomCode) {
+  return post("/poker/human/join", {
+    room_code: roomCode,
   });
 }
 

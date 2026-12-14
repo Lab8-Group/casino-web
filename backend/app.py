@@ -2,6 +2,7 @@
 
 import os
 import re
+import secrets
 import threading
 from functools import wraps
 from pathlib import Path
@@ -27,6 +28,7 @@ from games.blackjack_poker import evaluate_hand, settle_wager
 from models import BlackjackPokerRound, GameRound, Transaction, User, db, utcnow
 
 poker_tables: dict[int, PokerTable] = {}
+poker_rooms: dict[str, PokerTable] = {}
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist"
 
@@ -913,11 +915,170 @@ def poker_state():
     if current_user.role != "player":
         return jsonify(table=None, user=current_user.to_dict())
 
-    table = poker_tables.get(current_user.id)
-    return jsonify(
-        table=table.to_dict(viewer_seat_id=0) if table else None,
-        user=current_user.to_dict(),
-    )
+    with bet_lock:
+        table = poker_tables.get(current_user.id)
+        if table is None:
+            return jsonify(table=None, user=current_user.to_dict())
+        viewer_seat_id = next(
+            (
+                seat["seat_id"]
+                for seat in table.seats
+                if seat["is_bot"] is False
+                and (seat["user_id"] == current_user.id if table.human_mode else seat["seat_id"] == 0)
+            ),
+            0,
+        )
+        return jsonify(
+            table=table.to_dict(viewer_seat_id=viewer_seat_id),
+            user=current_user.to_dict(),
+        )
+
+
+@api.get("/poker/lobbies")
+@login_required
+def poker_lobbies():
+    if current_user.role != "player":
+        return jsonify(lobbies=[], user=current_user.to_dict())
+
+    with bet_lock:
+        lobbies = [
+            {
+                "room_code": table.room_code,
+                "host_name": table.seats[0]["name"] if table.seats else "",
+                "player_count": len(table.seats),
+                "max_players": table.max_players,
+                "buy_in_cents": table.buy_in_cents,
+            }
+            for table in poker_rooms.values()
+            if table.human_mode
+            and table.status == "idle"
+            and len(table.seats) < table.max_players
+        ]
+        lobbies.sort(key=lambda lobby: lobby["room_code"])
+    return jsonify(lobbies=lobbies, user=current_user.to_dict())
+
+
+@api.post("/poker/human/create")
+@login_required
+def poker_human_create():
+    if current_user.role != "player":
+        return json_error("Admins cannot join poker tables.", 403)
+
+    data = request.get_json(silent=True) or {}
+    buy_in = parse_bet(data.get("buy_in_cents"))
+    if buy_in is None:
+        low = current_app.config["MIN_BET_CENTS"] // 100
+        high = current_app.config["MAX_BET_CENTS"] // 100
+        return json_error(f"Buy-in must be between ${low} and ${high}.", 400)
+
+    try:
+        max_players = int(data.get("max_players", 4))
+    except (TypeError, ValueError):
+        return json_error("Invalid player count.", 400)
+    if not 2 <= max_players <= 6:
+        return json_error("Choose between 2 and 6 human players.", 400)
+
+    with bet_lock:
+        if current_user.id in poker_tables:
+            return json_error("You already have an active poker table.", 409)
+
+        user = db.session.get(User, current_user.id, with_for_update=True)
+        if user.balance_cents < buy_in:
+            return json_error("Not enough balance for that buy-in.", 400)
+
+        room_code = secrets.token_hex(3).upper()
+        while room_code in poker_rooms:
+            room_code = secrets.token_hex(3).upper()
+
+        small_blind = max(10, buy_in // 100)
+        table = PokerTable(
+            small_blind=small_blind,
+            big_blind=small_blind * 2,
+            human_mode=True,
+            room_code=room_code,
+            max_players=max_players,
+            buy_in_cents=buy_in,
+            host_user_id=user.id,
+        )
+        table.add_seat(
+            name=user.display_name,
+            chips=buy_in,
+            is_bot=False,
+            user_id=user.id,
+        )
+        poker_rooms[room_code] = table
+        poker_tables[user.id] = table
+
+        record_transaction(user, -buy_in, "bet", "Texas Hold'em human-table buy-in")
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            poker_tables.pop(user.id, None)
+            poker_rooms.pop(room_code, None)
+            current_app.logger.exception("Could not create human poker table")
+            return json_error("Database error", 500)
+
+        return jsonify(
+            table=table.to_dict(viewer_seat_id=0),
+            room_code=room_code,
+            user=user.to_dict(),
+        )
+
+
+@api.post("/poker/human/join")
+@login_required
+def poker_human_join():
+    if current_user.role != "player":
+        return json_error("Admins cannot join poker tables.", 403)
+
+    data = request.get_json(silent=True) or {}
+    room_code = str(data.get("room_code", "")).strip().upper()
+
+    with bet_lock:
+        table = poker_rooms.get(room_code)
+        if table is None:
+            return json_error("Poker room not found.", 404)
+        if table.status != "idle":
+            return json_error("That poker room has already started.", 409)
+        if len(table.seats) >= table.max_players:
+            return json_error("That poker room is full.", 409)
+        if any(seat["user_id"] == current_user.id for seat in table.seats):
+            return json_error("You are already seated at this table.", 409)
+        if current_user.id in poker_tables:
+            return json_error("You already have an active poker table.", 409)
+
+        user = db.session.get(User, current_user.id, with_for_update=True)
+        buy_in = table.buy_in_cents
+        if user.balance_cents < buy_in:
+            return json_error("Not enough balance for that buy-in.", 400)
+
+        seat = table.add_seat(
+            name=user.display_name,
+            chips=buy_in,
+            is_bot=False,
+            user_id=user.id,
+        )
+        poker_tables[user.id] = table
+        record_transaction(user, -buy_in, "bet", f"Texas Hold'em room {room_code} buy-in")
+
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            table.seats.remove(seat)
+            poker_tables.pop(user.id, None)
+            current_app.logger.exception("Could not join human poker table")
+            return json_error("Database error", 500)
+
+        if len(table.seats) >= table.max_players:
+            table.start_hand()
+
+        return jsonify(
+            table=table.to_dict(viewer_seat_id=seat["seat_id"]),
+            room_code=room_code,
+            user=user.to_dict(),
+        )
 
 
 @api.post("/poker/start")
@@ -985,21 +1146,44 @@ def poker_next_hand():
         if table.status != "showdown":
             return json_error("Finish the current hand first.", 409)
 
-        # Rebuy any busted bots so the table stays full
-        starting_stack = table.big_blind * 50
-        for seat in table.seats:
-            if seat["is_bot"] and seat["chips"] == 0:
-                seat["chips"] = starting_stack
+        viewer_seat_id = next(
+            (
+                seat["seat_id"]
+                for seat in table.seats
+                if (seat["user_id"] == current_user.id if table.human_mode else seat["seat_id"] == 0)
+            ),
+            None,
+        )
+        if viewer_seat_id is None:
+            return json_error("You are not seated at this table.", 404)
 
-        if table.seats[0]["chips"] == 0:
-            return json_error("You are out of chips. Cash out and start a new table.", 400)
+        if table.human_mode:
+            funded_players = [
+                seat for seat in table.seats
+                if not seat["is_bot"] and seat["chips"] > 0
+            ]
+            if len(funded_players) < 2:
+                return json_error("At least two funded human players are required.", 400)
+            if table.seats[viewer_seat_id]["chips"] == 0:
+                return json_error("You are out of chips. Cash out and start a new table.", 400)
+        else:
+            starting_stack = table.big_blind * 50
+            for seat in table.seats:
+                if seat["is_bot"] and seat["chips"] == 0:
+                    seat["chips"] = starting_stack
+
+            if table.seats[0]["chips"] == 0:
+                return json_error("You are out of chips. Cash out and start a new table.", 400)
 
         try:
             table.start_hand()
         except ValueError as err:
             return json_error(str(err), 400)
 
-        return jsonify(table=table.to_dict(viewer_seat_id=0), user=current_user.to_dict())
+        return jsonify(
+            table=table.to_dict(viewer_seat_id=viewer_seat_id),
+            user=current_user.to_dict(),
+        )
 
 
 @api.post("/poker/action")
@@ -1023,12 +1207,26 @@ def poker_action():
         if table is None:
             return json_error("No active poker table found.", 404)
 
+        viewer_seat_id = next(
+            (
+                seat["seat_id"]
+                for seat in table.seats
+                if (seat["user_id"] == current_user.id if table.human_mode else seat["seat_id"] == 0)
+            ),
+            None,
+        )
+        if viewer_seat_id is None:
+            return json_error("You are not seated at this table.", 404)
+
         try:
-            table.apply_action(seat_id=0, action=action, amount=amount)
+            table.apply_action(seat_id=viewer_seat_id, action=action, amount=amount)
         except ValueError as err:
             return json_error(str(err), 400)
 
-        return jsonify(table=table.to_dict(viewer_seat_id=0), user=current_user.to_dict())
+        return jsonify(
+            table=table.to_dict(viewer_seat_id=viewer_seat_id),
+            user=current_user.to_dict(),
+        )
 
 
 @api.post("/poker/cashout")
@@ -1045,7 +1243,18 @@ def poker_cashout():
             return json_error("Finish or fold the current hand before cashing out.", 409)
 
         user = db.session.get(User, current_user.id, with_for_update=True)
-        cashout_cents = table.seats[0]["chips"]
+        seat_id = next(
+            (
+                seat["seat_id"]
+                for seat in table.seats
+                if (seat["user_id"] == user.id if table.human_mode else seat["seat_id"] == 0)
+            ),
+            None,
+        )
+        if seat_id is None:
+            return json_error("You are not seated at this table.", 404)
+
+        cashout_cents = table.seats[seat_id]["chips"]
 
         if cashout_cents > 0:
             record_transaction(user, cashout_cents, "payout", "Texas Hold'em cashout")
@@ -1058,6 +1267,18 @@ def poker_cashout():
             return json_error("Database error", 500)
 
         del poker_tables[user.id]
+        if table.human_mode:
+            table.seats.remove(table.seats[seat_id])
+            for index, remaining_seat in enumerate(table.seats):
+                remaining_seat["seat_id"] = index
+            for remaining_seat in table.seats:
+                if remaining_seat["user_id"] in poker_tables:
+                    poker_tables[remaining_seat["user_id"]] = table
+            if table.room_code in poker_rooms:
+                if not table.seats:
+                    del poker_rooms[table.room_code]
+                else:
+                    poker_rooms[table.room_code] = table
         return jsonify(cashout_cents=cashout_cents, user=user.to_dict())
 
 
