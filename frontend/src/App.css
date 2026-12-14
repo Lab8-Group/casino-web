@@ -313,6 +313,17 @@
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
 }
 
+.reload-menu-notice {
+  margin: 0;
+  padding: 9px 12px;
+  border-bottom: 1px solid rgba(98, 211, 147, 0.16);
+  color: #b6d8c3;
+  font-size: 10px;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+}
+
 .reload-menu button {
   min-height: 34px;
   padding: 0 12px;
@@ -333,6 +344,11 @@
 .reload-menu button.selected {
   background: rgba(36, 112, 75, 0.3);
   color: #d2f1df;
+}
+
+.reload-menu button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .logout-button:hover {

@@ -64,6 +64,13 @@ function Header({
 }) {
   const [reloadMenuOpen, setReloadMenuOpen] = useState(false);
   const reloadMenuRef = useRef(null);
+  const canReload = user.balance_cents <= 20_000;
+  const reloadOptions = [
+    { amount: 20_000, label: "$200" },
+    { amount: 50_000, label: "$500" },
+    { amount: 100_000, label: "$1000" },
+    { amount: 200_000, label: "$2000" },
+  ];
 
   useEffect(() => {
     function closeMenu(event) {
@@ -136,7 +143,9 @@ function Header({
             className="reload-button"
             type="button"
             onClick={() => setReloadMenuOpen((open) => !open)}
-            disabled={busy || reloading || user.balance_cents > 20_000}
+            aria-expanded={reloadMenuOpen}
+            aria-haspopup="menu"
+            disabled={busy || reloading}
             title={user.balance_cents > 20_000
               ? "Cash reload is available when your balance is $200 or less."
               : `Add ${formatMoney(reloadAmount)} in demo play money`}
@@ -147,17 +156,22 @@ function Header({
           </button>
           {reloadMenuOpen && (
             <div className="reload-menu" role="menu" aria-label="Cash reload amount">
-              {[20_000, 50_000, 100_000, 200_000].map((amount) => (
-                <button
-                  key={amount}
-                  type="button"
-                  role="menuitem"
-                  className={reloadAmount === amount ? "selected" : ""}
-                  onClick={() => chooseReloadAmount(amount)}
-                >
-                  {formatMoney(amount)}
-                </button>
-              ))}
+              {!canReload ? (
+                <p className="reload-menu-notice">Reload available at balances of $200 or less.</p>
+              ) : (
+                reloadOptions.map(({ amount, label }) => (
+                  <button
+                    key={amount}
+                    type="button"
+                    role="menuitem"
+                    className={reloadAmount === amount ? "selected" : ""}
+                    disabled={busy || reloading}
+                    onClick={() => chooseReloadAmount(amount)}
+                  >
+                    {label}
+                  </button>
+                ))
+              )}
             </div>
           )}
         </div>
