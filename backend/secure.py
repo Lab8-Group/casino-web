@@ -1,10 +1,18 @@
 import os
+from pathlib import Path
+
 from dotenv import load_dotenv
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from flask_jwt_extended import JWTManager 
+from flask_jwt_extended import JWTManager
 
-load_dotenv()
+# Neon deploy writes DATABASE_URL into the repo-root .env.local. App secrets
+# stay in backend/.env. Existing process env wins so tests can pin SQLite.
+_BACKEND_DIR = Path(__file__).resolve().parent
+_ROOT_DIR = _BACKEND_DIR.parent
+load_dotenv(_BACKEND_DIR / ".env")
+load_dotenv(_ROOT_DIR / ".env")
+load_dotenv(_ROOT_DIR / ".env.local")
 
 
 jwt = JWTManager()

@@ -11,3 +11,5 @@ dist/
 # OS / Editor
 .DS_Store
 .vscode/
+.neon
+.env.local
