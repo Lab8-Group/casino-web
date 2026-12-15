@@ -1426,10 +1426,22 @@ function PokerGame({ user, setUser }) {
 
 function PokerChat({ messages, busy, error, onSend }) {
   const [draft, setDraft] = useState("");
-  const messagesEndRef = useRef(null);
+  const messagesContainerRef = useRef(null);
+  const prevCountRef = useRef(messages.length);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const container = messagesContainerRef.current;
+    if (!container) return;
+
+    const hasNewMessages = messages.length > prevCountRef.current;
+    prevCountRef.current = messages.length;
+
+    if (hasNewMessages) {
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: "smooth",
+      });
+    }
   }, [messages]);
 
   async function submit(event) {
@@ -1442,7 +1454,11 @@ function PokerChat({ messages, busy, error, onSend }) {
   return (
     <section className="poker-chat" aria-label="Poker table chat">
       <h3>Table chat</h3>
-      <div className="poker-chat-messages" aria-live="polite">
+      <div
+        ref={messagesContainerRef}
+        className="poker-chat-messages"
+        aria-live="polite"
+      >
         {messages.length === 0 ? (
           <p className="poker-chat-empty">No messages yet. Say hello!</p>
         ) : (
@@ -1453,7 +1469,6 @@ function PokerChat({ messages, busy, error, onSend }) {
             </p>
           ))
         )}
-        <div ref={messagesEndRef} />
       </div>
       <form className="poker-chat-form" onSubmit={submit}>
         <label className="visually-hidden" htmlFor="poker-chat-message">
