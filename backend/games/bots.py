@@ -156,6 +156,8 @@ class PokerBot:
                 return ("raise", raise_to)
             return ("check", 0)
 
+        if pot_odds <= 0.35 and strength >= pot_odds * 0.5:
+            return ("call", 0)
         if can_raise and to_call <= big_blind * 2 and random.random() < self.cfg["bluff_freq"]:
             return ("raise", raise_to)
 

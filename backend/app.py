@@ -549,12 +549,15 @@ def update_profile():
     display_name = str(data.get("display_name", "")).strip()
     current_password = data.get("current_password", "")
     new_password = data.get("new_password", "")
+    user = db.session.get(User, current_user.id, with_for_update=True)
+    if user is None:
+        return json_error("Account not found.", 404)
 
     if not USERNAME_RE.match(username):
         return json_error("Username must be 3-20 letters, numbers, or underscores.")
     if not display_name or len(display_name) > 80:
         return json_error("Name must be 1-80 characters.")
-    if not isinstance(current_password, str) or not current_user.check_password(current_password):
+    if not isinstance(current_password, str) or not user.check_password(current_password):
         return json_error("Current password is incorrect.", 403)
     if not isinstance(new_password, str):
         return json_error("New password must be text.")
@@ -562,13 +565,13 @@ def update_profile():
         return json_error("New password must be 8-128 characters.")
 
     existing_user = User.query.filter_by(username=username).first()
-    if existing_user is not None and existing_user.id != current_user.id:
+    if existing_user is not None and existing_user.id != user.id:
         return json_error("That username is already taken.", 409)
 
-    current_user.username = username
-    current_user.display_name = display_name
+    user.username = username
+    user.display_name = display_name
     if new_password:
-        current_user.set_password(new_password)
+        user.set_password(new_password)
 
     try:
         db.session.commit()
@@ -581,13 +584,13 @@ def update_profile():
         return json_error("Could not update your account.", 500)
 
     with bet_lock:
-        table = poker_tables.get(current_user.id)
+        table = poker_tables.get(user.id)
         if table and table.human_mode:
             for seat in table.seats:
-                if seat["user_id"] == current_user.id:
+                if seat["user_id"] == user.id:
                     seat["name"] = display_name
 
-    return jsonify(user=current_user.to_dict())
+    return jsonify(user=user.to_dict())
 
 
 # ---------------------------------------------------------------------------
@@ -1426,14 +1429,15 @@ def admin_stats():
     active_rounds = db.session.scalar(
         db.select(func.count(GameRound.id)).where(GameRound.status == "active")
     ) or 0
-    wagered = db.session.scalar(
-        db.select(func.coalesce(func.sum(GameRound.bet_cents), 0)).where(
-            GameRound.status == "finished"
+    # The ledger records every game, so these totals cover all three.
+    wagered = -(db.session.scalar(
+        db.select(func.coalesce(func.sum(Transaction.amount_cents), 0)).where(
+            Transaction.kind == "bet"
         )
-    ) or 0
+    ) or 0)
     paid = db.session.scalar(
-        db.select(func.coalesce(func.sum(GameRound.payout_cents), 0)).where(
-            GameRound.status == "finished"
+        db.select(func.coalesce(func.sum(Transaction.amount_cents), 0)).where(
+            Transaction.kind == "payout"
         )
     ) or 0
     return jsonify(
@@ -1463,7 +1467,9 @@ def admin_users():
                 User.email.ilike(like),
             )
         )
-    users = db.session.execute(query.order_by(User.username).limit(100)).scalars().all()
+    users = db.session.execute(
+        query.order_by(User.created_at.desc(), User.id.desc()).limit(100)
+    ).scalars().all()
     return jsonify(
         users=[
             {
@@ -1519,7 +1525,12 @@ def admin_update_user(user_id):
 @api.post("/admin/users/<int:user_id>/balance")
 @admin_required
 def admin_adjust_balance(user_id):
-    user = db.session.get(User, user_id)
+    with bet_lock:
+        return _adjust_balance(user_id)
+
+
+def _adjust_balance(user_id):
+    user = db.session.get(User, user_id, with_for_update=True)
     if user is None:
         return json_error("User not found.", 404)
     data = request.get_json(silent=True) or {}
@@ -1557,6 +1568,8 @@ def admin_delete_user(user_id):
         return json_error("User not found.", 404)
     if user.id == current_user.id:
         return json_error("You cannot delete your own account.")
+    if user.id in poker_tables:
+        return json_error("This player is at a poker table. Disable them or wait for cash out.", 409)
     db.session.delete(user)
     try:
         db.session.commit()
@@ -1574,17 +1587,103 @@ def admin_rounds():
         limit = min(int(request.args.get("limit", 50)), 200)
     except ValueError:
         limit = 50
-    rows = GameRound.query.order_by(GameRound.id.desc()).limit(limit).all()
-    return jsonify(
-        rounds=[
+    blackjack_rows = GameRound.query.order_by(GameRound.id.desc()).limit(limit).all()
+    blackjack_poker_rows = (
+        BlackjackPokerRound.query.order_by(BlackjackPokerRound.id.desc())
+        .limit(limit)
+        .all()
+    )
+    rows = [
+        *[
             {
-                **serialize_round(row, row.user, reveal=row.status == "finished"),
+                "game": "blackjack",
+                "game_label": "Blackjack",
+                "row": row,
+            }
+            for row in blackjack_rows
+        ],
+        *[
+            {
+                "game": "blackjack_poker",
+                "game_label": "Blackjack Poker",
+                "row": row,
+            }
+            for row in blackjack_poker_rows
+        ],
+    ]
+    rows.sort(
+        key=lambda item: item["row"].created_at.isoformat()
+        if item["row"].created_at
+        else "",
+        reverse=True,
+    )
+    rows = rows[:limit]
+
+    serialized = []
+    for item in rows:
+        row = item["row"]
+        if item["game"] == "blackjack":
+            data = serialize_round(row, row.user, reveal=row.status == "finished")
+        else:
+            data = serialize_blackjack_poker_round(row, row.user)
+        serialized.append(
+            {
+                **data,
+                "round_id": row.id,
+                "game": item["game"],
+                "game_label": item["game_label"],
                 "username": row.user.username,
                 "display_name": row.user.display_name,
             }
-            for row in rows
-        ]
+        )
+    return jsonify(
+        rounds=serialized
     )
+
+
+@api.get("/admin/poker-tables")
+@admin_required
+def admin_poker_tables():
+    tables = []
+    seen = set()
+    for table in poker_tables.values():
+        table_key = id(table)
+        if table_key in seen:
+            continue
+        seen.add(table_key)
+        active_seat = (
+            table.seats[table.active_seat]
+            if 0 <= table.active_seat < len(table.seats)
+            else None
+        )
+        tables.append(
+            {
+                "id": table.room_code or f"bot-{table.host_user_id}",
+                "room_code": table.room_code,
+                "mode": "Human" if table.human_mode else "Bots",
+                "waiting": table.human_mode and table.status == "idle",
+                "status": table.status,
+                "pot": table.pot,
+                "community_card_count": len(table.community),
+                "current_bet": table.bet,
+                "max_players": table.max_players,
+                "active_seat": active_seat["name"] if active_seat else None,
+                "seats": [
+                    {
+                        "seat_id": seat["seat_id"],
+                        "name": seat["name"],
+                        "is_bot": seat["is_bot"],
+                        "chips": seat["chips"],
+                        "current_bet": seat["current_bet"],
+                        "folded": seat["folded"],
+                        "all_in": seat["all_in"],
+                    }
+                    for seat in table.seats
+                ],
+            }
+        )
+    tables.sort(key=lambda table: table["id"])
+    return jsonify(tables=tables)
 
 
 @api.get("/admin/transactions")

@@ -1,0 +1,31 @@
+.admin-page { width: min(1200px, 100%); margin: 0 auto; padding: 32px 20px 56px; }
+.admin-page .page-heading, .admin-page .panel-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.admin-page .player-tools { display: flex; align-items: center; gap: 8px; }
+.admin-page h2 { margin: 0; font-family: Georgia, serif; font-size: 30px; }
+.admin-page .page-heading p, .admin-page .muted, .admin-page .sub { color: #9db3aa; font-size: 13px; }
+.admin-page .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 20px 0; }
+.admin-page .stat-card, .admin-page .panel { border: 1px solid rgba(220, 190, 138, 0.18); border-radius: 14px; background: rgba(4, 18, 15, 0.7); padding: 16px; }
+.admin-page .stat-card span, .admin-page .stat-card small { display: block; color: #9db3aa; font-size: 12px; }
+.admin-page .stat-card strong { display: block; margin: 6px 0; font-size: 22px; }
+.admin-page .up, .admin-page .stat-card.up strong { color: #7fd6a4; }
+.admin-page .down, .admin-page .stat-card.down strong { color: #f0968c; }
+.admin-page .segmented { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.admin-page .segmented button, .admin-page .btn { border: 1px solid rgba(210, 173, 109, 0.4); border-radius: 999px; background: none; color: #f6f1e7; cursor: pointer; padding: 8px 16px; }
+.admin-page .segmented button.active { background: #d2ad6d; color: #071a16; }
+.admin-page .btn.small { padding: 5px 11px; font-size: 12px; }
+.admin-page .btn.danger { border-color: #b8584f; color: #f0968c; }
+.admin-page .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.admin-page input { border: 1px solid rgba(210, 173, 109, 0.4); border-radius: 8px; background: #071a16; color: #f6f1e7; padding: 7px 10px; }
+.admin-page .search { min-width: 260px; }
+.admin-page .table-wrap { overflow-x: auto; }
+.admin-page table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.admin-page th, .admin-page td { padding: 10px 8px; border-bottom: 1px solid rgba(220, 190, 138, 0.12); text-align: left; white-space: nowrap; }
+.admin-page .num { text-align: right; }
+.admin-page .adjust, .admin-page td.actions { white-space: nowrap; }
+.admin-page .adjust { display: flex; align-items: center; gap: 6px; }
+.admin-page .adjust input { width: 90px; }
+.admin-page td.actions .btn { margin-right: 6px; }
+.admin-page .disabled-row td:first-child { opacity: 0.55; }
+.admin-page .pill { display: inline-block; border-radius: 999px; padding: 2px 10px; background: rgba(210, 173, 109, 0.16); font-size: 11px; text-transform: capitalize; }
+.admin-toast { position: fixed; right: 20px; bottom: 20px; z-index: 30; padding: 12px 18px; border-radius: 10px; background: #1d5c41; color: #fff; }
+.admin-toast.error { background: #8c352e; }

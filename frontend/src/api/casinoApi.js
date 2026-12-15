@@ -123,3 +123,36 @@ export function startNextPokerHand() {
 export function cashOutPokerTable() {
   return post("/poker/cashout", {});
 }
+
+// ---- Admin ----
+export function getAdminStats() {
+  return request("/admin/stats");
+}
+
+export function getAdminUsers(search = "") {
+  return request(`/admin/users${search ? `?search=${encodeURIComponent(search)}` : ""}`);
+}
+
+export function updateUser(userId, changes) {
+  return request(`/admin/users/${userId}`, { method: "PATCH", body: JSON.stringify(changes) });
+}
+
+export function adjustBalance(userId, amountCents, note = "") {
+  return post(`/admin/users/${userId}/balance`, { amount_cents: amountCents, note });
+}
+
+export function deleteUser(userId) {
+  return request(`/admin/users/${userId}`, { method: "DELETE" });
+}
+
+export function getAdminRounds() {
+  return request("/admin/rounds?limit=100");
+}
+
+export function getAdminPokerTables() {
+  return request("/admin/poker-tables");
+}
+
+export function getAdminTransactions() {
+  return request("/admin/transactions?limit=100");
+}

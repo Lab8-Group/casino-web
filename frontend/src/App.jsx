@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import PlayingCard from "./Card";
+import AdminDashboard from "./AdminDashboard";
 import {
   actOnBlackjackRound,
   actOnBlackjackPokerRound,
@@ -61,9 +62,17 @@ function Header({
   busy,
   reloading,
   onAccount,
+  onRefreshUser,
 }) {
   const [reloadMenuOpen, setReloadMenuOpen] = useState(false);
   const reloadMenuRef = useRef(null);
+  const canReload = user.balance_cents <= 20_000;
+  const reloadOptions = [
+    { amount: 20_000, label: "$200" },
+    { amount: 50_000, label: "$500" },
+    { amount: 100_000, label: "$1000" },
+    { amount: 200_000, label: "$2000" },
+  ];
 
   useEffect(() => {
     function closeMenu(event) {
@@ -82,6 +91,12 @@ function Header({
     onReload(amount);
   }
 
+  async function toggleReloadMenu() {
+    if (busy || reloading) return;
+    const refreshedUser = await onRefreshUser();
+    if (refreshedUser) setReloadMenuOpen((open) => !open);
+  }
+
   return (
     <header className="topbar">
       <button className="brand" type="button" onClick={() => setPage("lobby")}>
@@ -92,6 +107,11 @@ function Header({
         </span>
       </button>
 
+      {user.role === "admin" ? (
+      <nav aria-label="Main navigation">
+        <button type="button" className="active">Dashboard</button>
+      </nav>
+      ) : (
       <nav aria-label="Main navigation">
         <button
           type="button"
@@ -129,14 +149,18 @@ function Header({
           Rules
         </button>
       </nav>
+      )}
 
       <div className="profile">
+        {user.role !== "admin" && (
         <div className="reload-controls" ref={reloadMenuRef}>
           <button
             className="reload-button"
             type="button"
-            onClick={() => setReloadMenuOpen((open) => !open)}
-            disabled={busy || reloading || user.balance_cents > 20_000}
+            onClick={toggleReloadMenu}
+            aria-expanded={reloadMenuOpen}
+            aria-haspopup="menu"
+            disabled={busy || reloading}
             title={user.balance_cents > 20_000
               ? "Cash reload is available when your balance is $200 or less."
               : `Add ${formatMoney(reloadAmount)} in demo play money`}
@@ -147,20 +171,26 @@ function Header({
           </button>
           {reloadMenuOpen && (
             <div className="reload-menu" role="menu" aria-label="Cash reload amount">
-              {[20_000, 50_000, 100_000, 200_000].map((amount) => (
-                <button
-                  key={amount}
-                  type="button"
-                  role="menuitem"
-                  className={reloadAmount === amount ? "selected" : ""}
-                  onClick={() => chooseReloadAmount(amount)}
-                >
-                  {formatMoney(amount)}
-                </button>
-              ))}
+              {!canReload ? (
+                <p className="reload-menu-notice">Reload available at balances of $200 or less.</p>
+              ) : (
+                reloadOptions.map(({ amount, label }) => (
+                  <button
+                    key={amount}
+                    type="button"
+                    role="menuitem"
+                    className={reloadAmount === amount ? "selected" : ""}
+                    disabled={busy || reloading}
+                    onClick={() => chooseReloadAmount(amount)}
+                  >
+                    {label}
+                  </button>
+                ))
+              )}
             </div>
           )}
         </div>
+        )}
         <div className="profile-actions">
           <button
                 className="profile-account"
@@ -170,7 +200,7 @@ function Header({
           >
                 <span className="status-dot" />
                 <small>{user.display_name || user.username}</small>
-                <strong>{formatMoney(user.balance_cents)}</strong>
+                <strong>{user.role === "admin" ? "Admin" : formatMoney(user.balance_cents)}</strong>
           </button>
           <button
                 className="logout-button"
@@ -1550,6 +1580,18 @@ function App() {
     }
   }
 
+  async function refreshAccount() {
+    try {
+      const response = await getCurrentUser();
+      setUser(response.user);
+      setAuthError("");
+      return response.user;
+    } catch (error) {
+      setAuthError(error.message);
+      return null;
+    }
+  }
+
   if (authStatus === "loading") {
     return <main className="auth-page"><p className="loading-label">Connecting to the casino…</p></main>;
   }
@@ -1580,6 +1622,7 @@ function App() {
         busy={logoutBusy}
         reloading={reloadBusy}
         onAccount={() => setAccountOpen(true)}
+        onRefreshUser={refreshAccount}
       />
       {accountOpen && (
         <AccountSettings
@@ -1589,11 +1632,17 @@ function App() {
         />
       )}
       {authError && <div className="global-error error-banner" role="alert">{authError}</div>}
+      {user.role === "admin" ? (
+        <AdminDashboard user={user} />
+      ) : (
+        <>
       {page === "lobby" && <Lobby user={user} onPlay={setPage} />}
       {page === "blackjack" && <BlackjackGame user={user} setUser={updateUser} />}
       {page === "poker" && <PokerGame user={user} setUser={updateUser} />}
       {page === "blackjackPoker" && <BlackjackPokerGame user={user} setUser={updateUser} />}
       {page === "rules" && <RulesPage onPlay={setPage} />}
+        </>
+      )}
       <footer>
         <span>DECKSIDE CASINO</span>
         <span>Play responsibly · 21+</span>
