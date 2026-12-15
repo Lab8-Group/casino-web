@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import PlayingCard from "./Card";
+import AdminDashboard from "./AdminDashboard";
 import {
   actOnBlackjackRound,
   actOnBlackjackPokerRound,
@@ -106,6 +107,11 @@ function Header({
         </span>
       </button>
 
+      {user.role === "admin" ? (
+      <nav aria-label="Main navigation">
+        <button type="button" className="active">Dashboard</button>
+      </nav>
+      ) : (
       <nav aria-label="Main navigation">
         <button
           type="button"
@@ -143,8 +149,10 @@ function Header({
           Rules
         </button>
       </nav>
+      )}
 
       <div className="profile">
+        {user.role !== "admin" && (
         <div className="reload-controls" ref={reloadMenuRef}>
           <button
             className="reload-button"
@@ -182,6 +190,7 @@ function Header({
             </div>
           )}
         </div>
+        )}
         <div className="profile-actions">
           <button
                 className="profile-account"
@@ -191,7 +200,7 @@ function Header({
           >
                 <span className="status-dot" />
                 <small>{user.display_name || user.username}</small>
-                <strong>{formatMoney(user.balance_cents)}</strong>
+                <strong>{user.role === "admin" ? "Admin" : formatMoney(user.balance_cents)}</strong>
           </button>
           <button
                 className="logout-button"
@@ -1608,11 +1617,17 @@ function App() {
         />
       )}
       {authError && <div className="global-error error-banner" role="alert">{authError}</div>}
+      {user.role === "admin" ? (
+        <AdminDashboard user={user} />
+      ) : (
+        <>
       {page === "lobby" && <Lobby user={user} onPlay={setPage} />}
       {page === "blackjack" && <BlackjackGame user={user} setUser={updateUser} />}
       {page === "poker" && <PokerGame user={user} setUser={updateUser} />}
       {page === "blackjackPoker" && <BlackjackPokerGame user={user} setUser={updateUser} />}
       {page === "rules" && <RulesPage onPlay={setPage} />}
+        </>
+      )}
       <footer>
         <span>DECKSIDE CASINO</span>
         <span>Play responsibly · 21+</span>
