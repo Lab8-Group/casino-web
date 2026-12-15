@@ -1467,7 +1467,9 @@ def admin_users():
                 User.email.ilike(like),
             )
         )
-    users = db.session.execute(query.order_by(User.username).limit(100)).scalars().all()
+    users = db.session.execute(
+        query.order_by(User.created_at.desc(), User.id.desc()).limit(100)
+    ).scalars().all()
     return jsonify(
         users=[
             {

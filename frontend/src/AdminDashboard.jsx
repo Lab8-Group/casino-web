@@ -60,6 +60,7 @@ export default function AdminDashboard({ user }) {
   const [search, setSearch] = useState("");
   const [amounts, setAmounts] = useState({});
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [tab, setTab] = useState("players");
 
@@ -101,6 +102,26 @@ export default function AdminDashboard({ user }) {
     }, 300);
     return () => clearTimeout(timer);
   }, [search, loadUsers, notify]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      Promise.all([loadStats(), loadUsers(search), loadFeeds()])
+        .catch((err) => notify("error", err.message));
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [loadStats, loadUsers, loadFeeds, notify, search]);
+
+  async function refreshDashboard() {
+    setRefreshing(true);
+    try {
+      await Promise.all([loadStats(), loadUsers(search), loadFeeds()]);
+      notify("ok", "Dashboard data refreshed.");
+    } catch (err) {
+      notify("error", err.message);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   async function run(id, action) {
     setBusyId(id);
@@ -218,14 +239,24 @@ export default function AdminDashboard({ user }) {
         <section className="panel">
           <div className="panel-head">
             <h3>Player accounts</h3>
-            <input
-              type="search"
-              className="search"
-              placeholder="Search username, name, email"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              aria-label="Search players"
-            />
+            <div className="player-tools">
+              <input
+                type="search"
+                className="search"
+                placeholder="Search username, name, email"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                aria-label="Search players"
+              />
+              <button
+                type="button"
+                className="btn small"
+                onClick={refreshDashboard}
+                disabled={refreshing}
+              >
+                {refreshing ? "Refreshing…" : "Refresh"}
+              </button>
+            </div>
           </div>
 
           {users.length === 0 ? (

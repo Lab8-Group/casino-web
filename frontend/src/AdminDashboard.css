@@ -1,5 +1,6 @@
 .admin-page { width: min(1200px, 100%); margin: 0 auto; padding: 32px 20px 56px; }
 .admin-page .page-heading, .admin-page .panel-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+.admin-page .player-tools { display: flex; align-items: center; gap: 8px; }
 .admin-page h2 { margin: 0; font-family: Georgia, serif; font-size: 30px; }
 .admin-page .page-heading p, .admin-page .muted, .admin-page .sub { color: #9db3aa; font-size: 13px; }
 .admin-page .stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 20px 0; }
