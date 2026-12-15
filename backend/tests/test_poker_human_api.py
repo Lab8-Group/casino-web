@@ -1,4 +1,5 @@
 import os
+import threading
 import unittest
 
 os.environ["DATABASE_URL"] = "sqlite://"
@@ -50,6 +51,29 @@ class HumanPokerApiTests(unittest.TestCase):
     def tearDown(self):
         backend.poker_tables.clear()
         backend.poker_rooms.clear()
+
+    def test_account_locks_allow_different_users_to_proceed_concurrently(self):
+        rendezvous = threading.Barrier(2)
+        errors = []
+
+        def acquire_account_lock(user_id):
+            try:
+                with backend.operation_lock(f"user:{user_id}"):
+                    rendezvous.wait(timeout=2)
+            except Exception as error:
+                errors.append(error)
+
+        threads = [
+            threading.Thread(target=acquire_account_lock, args=(user_id,))
+            for user_id in (101, 202)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=3)
+
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
 
     def test_create_list_and_join_human_table(self):
         create_response = self.host.post("/api/poker/human/create", json={

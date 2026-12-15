@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import threading
+from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 
@@ -29,16 +30,56 @@ from models import BlackjackPokerRound, GameRound, Transaction, User, db, utcnow
 
 poker_tables: dict[int, PokerTable] = {}
 poker_rooms: dict[str, PokerTable] = {}
+poker_registry_lock = threading.RLock()
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist"
 
 login_manager = LoginManager()
 api = Blueprint("api", __name__, url_prefix="/api")
 
-# SQLite ignores SELECT ... FOR UPDATE, so this lock protects the check-and-
-# deduct step during local development. PostgreSQL row locks do the same job
-# across gunicorn workers in production.
-bet_lock = threading.Lock()
+_operation_locks_guard = threading.Lock()
+_operation_locks: dict[str, tuple[threading.RLock, int]] = {}
+
+
+@contextmanager
+def operation_lock(*keys):
+    """Serialize only operations that share an account or poker table."""
+    lock_keys = sorted(set(keys))
+    locks = []
+    with _operation_locks_guard:
+        for key in lock_keys:
+            entry = _operation_locks.get(key)
+            if entry is None:
+                entry = (threading.RLock(), 0)
+            lock, references = entry
+            _operation_locks[key] = (lock, references + 1)
+            locks.append(lock)
+
+    acquired = []
+    try:
+        for lock in locks:
+            lock.acquire()
+            acquired.append(lock)
+        yield
+    finally:
+        for lock in reversed(acquired):
+            lock.release()
+        with _operation_locks_guard:
+            for key in lock_keys:
+                lock, references = _operation_locks[key]
+                if references == 1:
+                    del _operation_locks[key]
+                else:
+                    _operation_locks[key] = (lock, references - 1)
+
+
+def poker_table_lock_key(table, user_id):
+    return f"poker-table:{table.room_code or user_id}"
+
+
+def get_poker_table(user_id):
+    with poker_registry_lock:
+        return poker_tables.get(user_id)
 
 USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,20}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -583,9 +624,9 @@ def update_profile():
         current_app.logger.exception("Could not update account profile")
         return json_error("Could not update your account.", 500)
 
-    with bet_lock:
-        table = poker_tables.get(user.id)
-        if table and table.human_mode:
+    table = get_poker_table(user.id)
+    if table and table.human_mode:
+        with operation_lock(poker_table_lock_key(table, user.id)):
             for seat in table.seats:
                 if seat["user_id"] == user.id:
                     seat["name"] = display_name
@@ -604,7 +645,7 @@ def cash_reload():
     if current_user.role != "player":
         return json_error("Only players can reload their play-money balance.", 403)
 
-    with bet_lock:
+    with operation_lock(f"user:{current_user.id}"):
         user = db.session.get(User, current_user.id, with_for_update=True)
         limit = current_app.config["CASH_RELOAD_LIMIT_CENTS"]
         if user.balance_cents > limit:
@@ -717,7 +758,7 @@ def start_round():
         high = current_app.config["MAX_BET_CENTS"] // 100
         return json_error(f"Bet must be between ${low} and ${high}.", 400)
 
-    with bet_lock:
+    with operation_lock(f"user:{current_user.id}"):
         user = db.session.get(User, current_user.id, with_for_update=True)
         if user.balance_cents < bet:
             return json_error("Not enough balance for that bet.", 400)
@@ -764,7 +805,7 @@ def blackjack_action():
     except (TypeError, ValueError):
         return json_error("A valid round id is required.")
 
-    with bet_lock:
+    with operation_lock(f"user:{current_user.id}"):
         user = db.session.get(User, current_user.id, with_for_update=True)
         game_round = db.session.get(GameRound, round_id, with_for_update=True)
         if game_round is None or game_round.user_id != user.id:
@@ -838,7 +879,7 @@ def blackjack_poker_start():
         high = current_app.config["MAX_BET_CENTS"] // 100
         return json_error(f"Bet must be between ${low} and ${high}.", 400)
 
-    with bet_lock:
+    with operation_lock(f"user:{current_user.id}"):
         user = db.session.get(User, current_user.id, with_for_update=True)
         if user.balance_cents < bet:
             return json_error("Not enough balance for that wager.", 400)
@@ -911,7 +952,7 @@ def blackjack_poker_action():
     except (TypeError, ValueError):
         return json_error("A valid round id is required.")
 
-    with bet_lock:
+    with operation_lock(f"user:{current_user.id}"):
         user = db.session.get(User, current_user.id, with_for_update=True)
         game_round = db.session.get(
             BlackjackPokerRound, round_id, with_for_update=True
@@ -999,9 +1040,14 @@ def poker_state():
     if current_user.role != "player":
         return jsonify(table=None, user=current_user.to_dict())
 
-    with bet_lock:
-        table = poker_tables.get(current_user.id)
-        if table is None:
+    table = get_poker_table(current_user.id)
+    if table is None:
+        return jsonify(table=None, user=current_user.to_dict())
+    with operation_lock(
+        f"user:{current_user.id}",
+        poker_table_lock_key(table, current_user.id),
+    ):
+        if get_poker_table(current_user.id) is not table:
             return jsonify(table=None, user=current_user.to_dict())
         viewer_seat_id = next(
             (
@@ -1034,9 +1080,14 @@ def poker_chat():
     if len(message) > 300:
         return json_error("Chat messages must be 300 characters or fewer.", 400)
 
-    with bet_lock:
-        table = poker_tables.get(current_user.id)
-        if table is None or not table.human_mode:
+    table = get_poker_table(current_user.id)
+    if table is None or not table.human_mode:
+        return json_error("You are not seated at a regular-player table.", 404)
+    with operation_lock(
+        f"user:{current_user.id}",
+        poker_table_lock_key(table, current_user.id),
+    ):
+        if get_poker_table(current_user.id) is not table:
             return json_error("You are not seated at a regular-player table.", 404)
         if not any(
             seat["user_id"] == current_user.id and not seat["is_bot"]
@@ -1067,21 +1118,25 @@ def poker_lobbies():
     if current_user.role != "player":
         return jsonify(lobbies=[], user=current_user.to_dict())
 
-    with bet_lock:
-        lobbies = [
-            {
+    with poker_registry_lock:
+        tables = list(poker_rooms.values())
+    lobbies = []
+    for table in tables:
+        with operation_lock(poker_table_lock_key(table, current_user.id)):
+            if (
+                not table.human_mode
+                or table.status != "idle"
+                or len(table.seats) >= table.max_players
+            ):
+                continue
+            lobbies.append({
                 "room_code": table.room_code,
                 "host_name": table.seats[0]["name"] if table.seats else "",
                 "player_count": len(table.seats),
                 "max_players": table.max_players,
                 "buy_in_cents": table.buy_in_cents,
-            }
-            for table in poker_rooms.values()
-            if table.human_mode
-            and table.status == "idle"
-            and len(table.seats) < table.max_players
-        ]
-        lobbies.sort(key=lambda lobby: lobby["room_code"])
+            })
+    lobbies.sort(key=lambda lobby: lobby["room_code"])
     return jsonify(lobbies=lobbies, user=current_user.to_dict())
 
 
@@ -1105,24 +1160,21 @@ def poker_human_create():
     if not 2 <= max_players <= 6:
         return json_error("Choose between 2 and 6 human players.", 400)
 
-    with bet_lock:
-        if current_user.id in poker_tables:
+    with operation_lock(f"user:{current_user.id}"):
+        with poker_registry_lock:
+            has_table = current_user.id in poker_tables
+        if has_table:
             return json_error("You already have an active poker table.", 409)
 
         user = db.session.get(User, current_user.id, with_for_update=True)
         if user.balance_cents < buy_in:
             return json_error("Not enough balance for that buy-in.", 400)
 
-        room_code = secrets.token_hex(3).upper()
-        while room_code in poker_rooms:
-            room_code = secrets.token_hex(3).upper()
-
         small_blind = max(10, buy_in // 100)
         table = PokerTable(
             small_blind=small_blind,
             big_blind=small_blind * 2,
             human_mode=True,
-            room_code=room_code,
             max_players=max_players,
             buy_in_cents=buy_in,
             host_user_id=user.id,
@@ -1133,18 +1185,22 @@ def poker_human_create():
             is_bot=False,
             user_id=user.id,
         )
-        poker_rooms[room_code] = table
-        poker_tables[user.id] = table
 
         record_transaction(user, -buy_in, "bet", "Texas Hold'em human-table buy-in")
         try:
             db.session.commit()
         except SQLAlchemyError:
             db.session.rollback()
-            poker_tables.pop(user.id, None)
-            poker_rooms.pop(room_code, None)
             current_app.logger.exception("Could not create human poker table")
             return json_error("Database error", 500)
+
+        with poker_registry_lock:
+            room_code = secrets.token_hex(3).upper()
+            while room_code in poker_rooms:
+                room_code = secrets.token_hex(3).upper()
+            table.room_code = room_code
+            poker_rooms[room_code] = table
+            poker_tables[user.id] = table
 
         return jsonify(
             table=table.to_dict(viewer_seat_id=0),
@@ -1162,9 +1218,14 @@ def poker_human_join():
     data = request.get_json(silent=True) or {}
     room_code = str(data.get("room_code", "")).strip().upper()
 
-    with bet_lock:
-        table = poker_rooms.get(room_code)
+    with operation_lock(f"user:{current_user.id}", f"poker-table:{room_code}"):
+        with poker_registry_lock:
+            table = poker_rooms.get(room_code)
         if table is None:
+            return json_error("Poker room not found.", 404)
+        with poker_registry_lock:
+            room_is_current = poker_rooms.get(room_code) is table
+        if not room_is_current:
             return json_error("Poker room not found.", 404)
         if table.status != "idle":
             return json_error("That poker room has already started.", 409)
@@ -1172,7 +1233,9 @@ def poker_human_join():
             return json_error("That poker room is full.", 409)
         if any(seat["user_id"] == current_user.id for seat in table.seats):
             return json_error("You are already seated at this table.", 409)
-        if current_user.id in poker_tables:
+        with poker_registry_lock:
+            has_table = current_user.id in poker_tables
+        if has_table:
             return json_error("You already have an active poker table.", 409)
 
         user = db.session.get(User, current_user.id, with_for_update=True)
@@ -1186,7 +1249,8 @@ def poker_human_join():
             is_bot=False,
             user_id=user.id,
         )
-        poker_tables[user.id] = table
+        with poker_registry_lock:
+            poker_tables[user.id] = table
         record_transaction(user, -buy_in, "bet", f"Texas Hold'em room {room_code} buy-in")
 
         try:
@@ -1194,7 +1258,8 @@ def poker_human_join():
         except SQLAlchemyError:
             db.session.rollback()
             table.seats.remove(seat)
-            poker_tables.pop(user.id, None)
+            with poker_registry_lock:
+                poker_tables.pop(user.id, None)
             current_app.logger.exception("Could not join human poker table")
             return json_error("Database error", 500)
 
@@ -1228,8 +1293,10 @@ def poker_start():
     if not 1 <= num_bots <= 5:
         return json_error("Choose between 1 and 5 bots.", 400)
 
-    with bet_lock:
-        if current_user.id in poker_tables:
+    with operation_lock(f"user:{current_user.id}"):
+        with poker_registry_lock:
+            has_table = current_user.id in poker_tables
+        if has_table:
             return json_error("You already have an active poker table.", 409)
 
         user = db.session.get(User, current_user.id, with_for_update=True)
@@ -1256,7 +1323,8 @@ def poker_start():
             current_app.logger.exception("Could not start poker table")
             return json_error("Database error", 500)
 
-        poker_tables[user.id] = table
+        with poker_registry_lock:
+            poker_tables[user.id] = table
         return jsonify(table=table.to_dict(viewer_seat_id=0), user=user.to_dict())
 
 
@@ -1266,9 +1334,14 @@ def poker_next_hand():
     if current_user.role != "player":
         return json_error("Admins cannot place bets.", 403)
 
-    with bet_lock:
-        table = poker_tables.get(current_user.id)
-        if table is None:
+    table = get_poker_table(current_user.id)
+    if table is None:
+        return json_error("No active poker table found.", 404)
+    with operation_lock(
+        f"user:{current_user.id}",
+        poker_table_lock_key(table, current_user.id),
+    ):
+        if get_poker_table(current_user.id) is not table:
             return json_error("No active poker table found.", 404)
         if table.status != "showdown":
             return json_error("Finish the current hand first.", 409)
@@ -1329,9 +1402,14 @@ def poker_action():
     except (TypeError, ValueError):
         return json_error("Invalid raise amount.", 400)
 
-    with bet_lock:
-        table = poker_tables.get(current_user.id)
-        if table is None:
+    table = get_poker_table(current_user.id)
+    if table is None:
+        return json_error("No active poker table found.", 404)
+    with operation_lock(
+        f"user:{current_user.id}",
+        poker_table_lock_key(table, current_user.id),
+    ):
+        if get_poker_table(current_user.id) is not table:
             return json_error("No active poker table found.", 404)
 
         viewer_seat_id = next(
@@ -1362,9 +1440,14 @@ def poker_cashout():
     if current_user.role != "player":
         return json_error("Admins cannot place bets.", 403)
 
-    with bet_lock:
-        table = poker_tables.get(current_user.id)
-        if table is None:
+    table = get_poker_table(current_user.id)
+    if table is None:
+        return json_error("No active poker table found.", 404)
+    with operation_lock(
+        f"user:{current_user.id}",
+        poker_table_lock_key(table, current_user.id),
+    ):
+        if get_poker_table(current_user.id) is not table:
             return json_error("No active poker table found.", 404)
         if table.status not in ("idle", "showdown"):
             return json_error("Finish or fold the current hand before cashing out.", 409)
@@ -1393,19 +1476,21 @@ def poker_cashout():
             current_app.logger.exception("Could not cash out poker table")
             return json_error("Database error", 500)
 
-        del poker_tables[user.id]
         if table.human_mode:
             table.seats.remove(table.seats[seat_id])
             for index, remaining_seat in enumerate(table.seats):
                 remaining_seat["seat_id"] = index
-            for remaining_seat in table.seats:
-                if remaining_seat["user_id"] in poker_tables:
-                    poker_tables[remaining_seat["user_id"]] = table
-            if table.room_code in poker_rooms:
-                if not table.seats:
-                    del poker_rooms[table.room_code]
-                else:
-                    poker_rooms[table.room_code] = table
+        with poker_registry_lock:
+            poker_tables.pop(user.id, None)
+            if table.human_mode:
+                for remaining_seat in table.seats:
+                    if remaining_seat["user_id"] in poker_tables:
+                        poker_tables[remaining_seat["user_id"]] = table
+                if table.room_code in poker_rooms:
+                    if not table.seats:
+                        del poker_rooms[table.room_code]
+                    else:
+                        poker_rooms[table.room_code] = table
         return jsonify(cashout_cents=cashout_cents, user=user.to_dict())
 
 
@@ -1525,7 +1610,7 @@ def admin_update_user(user_id):
 @api.post("/admin/users/<int:user_id>/balance")
 @admin_required
 def admin_adjust_balance(user_id):
-    with bet_lock:
+    with operation_lock(f"user:{user_id}"):
         return _adjust_balance(user_id)
 
 
@@ -1563,21 +1648,24 @@ def _adjust_balance(user_id):
 @api.delete("/admin/users/<int:user_id>")
 @admin_required
 def admin_delete_user(user_id):
-    user = db.session.get(User, user_id)
-    if user is None:
-        return json_error("User not found.", 404)
-    if user.id == current_user.id:
-        return json_error("You cannot delete your own account.")
-    if user.id in poker_tables:
-        return json_error("This player is at a poker table. Disable them or wait for cash out.", 409)
-    db.session.delete(user)
-    try:
-        db.session.commit()
-    except SQLAlchemyError:
-        db.session.rollback()
-        current_app.logger.exception("Could not delete user")
-        return json_error("Database error", 500)
-    return jsonify(ok=True)
+    with operation_lock(f"user:{user_id}"):
+        user = db.session.get(User, user_id)
+        if user is None:
+            return json_error("User not found.", 404)
+        if user.id == current_user.id:
+            return json_error("You cannot delete your own account.")
+        with poker_registry_lock:
+            is_at_poker_table = user.id in poker_tables
+        if is_at_poker_table:
+            return json_error("This player is at a poker table. Disable them or wait for cash out.", 409)
+        db.session.delete(user)
+        try:
+            db.session.commit()
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("Could not delete user")
+            return json_error("Database error", 500)
+        return jsonify(ok=True)
 
 
 @api.get("/admin/rounds")
@@ -1646,18 +1734,20 @@ def admin_rounds():
 def admin_poker_tables():
     tables = []
     seen = set()
-    for table in poker_tables.values():
+    with poker_registry_lock:
+        active_tables = list(poker_tables.items())
+    for user_id, table in active_tables:
         table_key = id(table)
         if table_key in seen:
             continue
         seen.add(table_key)
-        active_seat = (
-            table.seats[table.active_seat]
-            if 0 <= table.active_seat < len(table.seats)
-            else None
-        )
-        tables.append(
-            {
+        with operation_lock(poker_table_lock_key(table, user_id)):
+            active_seat = (
+                table.seats[table.active_seat]
+                if 0 <= table.active_seat < len(table.seats)
+                else None
+            )
+            tables.append({
                 "id": table.room_code or f"bot-{table.host_user_id}",
                 "room_code": table.room_code,
                 "mode": "Human" if table.human_mode else "Bots",
@@ -1680,8 +1770,7 @@ def admin_poker_tables():
                     }
                     for seat in table.seats
                 ],
-            }
-        )
+            })
     tables.sort(key=lambda table: table["id"])
     return jsonify(tables=tables)
 
@@ -1734,4 +1823,5 @@ if __name__ == "__main__":
     app.run(
         debug=os.environ.get("FLASK_DEBUG", "1") == "1",
         port=int(os.environ.get("PORT", "5000")),
+        threaded=True,
     )
