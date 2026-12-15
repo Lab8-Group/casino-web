@@ -13,6 +13,8 @@ _ROOT_DIR = _BACKEND_DIR.parent
 load_dotenv(_BACKEND_DIR / ".env")
 load_dotenv(_ROOT_DIR / ".env")
 load_dotenv(_ROOT_DIR / ".env.local")
+if not os.getenv("PASSWORD_PEPPER"):
+    load_dotenv(_BACKEND_DIR / ".env.example")
 
 
 jwt = JWTManager()
